@@ -17,6 +17,21 @@ data class DesktopWindow(
     val maximized: Boolean = false,
     val snap: WindowSnap = WindowSnap.NONE,
     val zIndex: Int = 0,
+    val document: DesktopDocument? = null,
+)
+
+/**
+ * A file opened inside a PocketPC program window (Notepad, Photos, ...).
+ * [parentUri] is the folder the file was opened from, when known, so viewers
+ * can offer previous/next navigation like a desktop photo viewer.
+ */
+@Immutable
+data class DesktopDocument(
+    val uri: String,
+    val name: String,
+    val mimeType: String? = null,
+    val sizeBytes: Long = -1L,
+    val parentUri: String? = null,
 )
 
 data class DesktopWindowSpec(
@@ -48,7 +63,25 @@ enum class DesktopApp(
     RUNTIMES("Runtimes", "RT", 0xFF8B5CF6),
     SYSTEM("Este PC", "SYS", 0xFF607D8B),
     PERFORMANCE("Desempenho", "FPS", 0xFF00A86B),
+    NOTEPAD("Bloco de Notas", "TXT", 0xFF2F6FDB),
+    PHOTOS("Fotos", "PIC", 0xFF0EA5E9),
+    MEDIA_PLAYER("Player de Mídia", "PLAY", 0xFFE5484D),
+    PDF_READER("Leitor de PDF", "PDF", 0xFFD9381E),
+    ARCHIVES("Compactados", "ZIP", 0xFFB7791F),
 }
+
+/** Programs that display a [DesktopDocument] and may run in several windows. */
+val DesktopApp.isDocumentApp: Boolean
+    get() =
+        when (this) {
+            DesktopApp.NOTEPAD,
+            DesktopApp.PHOTOS,
+            DesktopApp.MEDIA_PLAYER,
+            DesktopApp.PDF_READER,
+            DesktopApp.ARCHIVES,
+            -> true
+            else -> false
+        }
 
 fun DesktopApp.windowSpec(): DesktopWindowSpec =
     when (this) {
@@ -94,6 +127,16 @@ fun DesktopApp.windowSpec(): DesktopWindowSpec =
             DesktopWindowSpec(0.84f, 0.84f, 560, 340, 0.07f, 0.05f, contentPaddingDp = 10)
         DesktopApp.PERFORMANCE ->
             DesktopWindowSpec(0.60f, 0.64f, 420, 280, 0.20f, 0.12f)
+        DesktopApp.NOTEPAD ->
+            DesktopWindowSpec(0.66f, 0.74f, 400, 260, 0.14f, 0.08f, contentPaddingDp = 0)
+        DesktopApp.PHOTOS ->
+            DesktopWindowSpec(0.78f, 0.82f, 420, 280, 0.10f, 0.06f, contentPaddingDp = 0)
+        DesktopApp.MEDIA_PLAYER ->
+            DesktopWindowSpec(0.72f, 0.74f, 400, 260, 0.12f, 0.08f, contentPaddingDp = 0)
+        DesktopApp.PDF_READER ->
+            DesktopWindowSpec(0.70f, 0.86f, 420, 300, 0.12f, 0.04f, contentPaddingDp = 0)
+        DesktopApp.ARCHIVES ->
+            DesktopWindowSpec(0.66f, 0.70f, 440, 280, 0.16f, 0.10f, contentPaddingDp = 0)
     }
 
 fun defaultDesktopPins(): List<DesktopApp> =

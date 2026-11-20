@@ -66,6 +66,85 @@ class DesktopController(
         closeContextMenu()
     }
 
+    /**
+     * Opens [document] in a window of [app]. Like a desktop OS, every file
+     * gets its own window; reopening an already open file focuses it.
+     */
+    fun openDocument(app: DesktopApp, document: DesktopDocument) {
+        val existing =
+            windows.indexOfFirst {
+                it.app == app && it.document?.uri == document.uri
+            }
+        if (existing >= 0) {
+            val current = windows[existing]
+            windows[existing] =
+                current.copy(minimized = false, zIndex = allocateZ())
+        } else {
+            windows += DesktopWindow(
+                id = "${app.name.lowercase()}-${nextWindowId++}",
+                title = documentWindowTitle(app, document),
+                app = app,
+                zIndex = allocateZ(),
+                document = document,
+            )
+        }
+        closeStartMenu()
+        closeContextMenu()
+    }
+
+    /** Opens an additional, empty window of a document program. */
+    fun openNewWindow(app: DesktopApp) {
+        windows += DesktopWindow(
+            id = "${app.name.lowercase()}-${nextWindowId++}",
+            title = app.label,
+            app = app,
+            zIndex = allocateZ(),
+        )
+        closeStartMenu()
+        closeContextMenu()
+    }
+
+    /** Replaces the file shown in an existing window (Open / Save as). */
+    fun replaceDocument(id: String, document: DesktopDocument) {
+        mutate(id) {
+            it.copy(
+                document = document,
+                title = documentWindowTitle(it.app, document),
+            )
+        }
+    }
+
+    fun setTitle(id: String, title: String) {
+        mutate(id) { if (it.title == title) it else it.copy(title = title) }
+    }
+
+    /**
+     * Taskbar click: opens the app when it has no window, restores its most
+     * recent window, or cycles through its windows when one is already active.
+     */
+    fun activateApp(app: DesktopApp) {
+        val appWindows = windows.filter { it.app == app }
+        if (appWindows.isEmpty()) {
+            open(app)
+            return
+        }
+        val active = activeWindow
+        val target =
+            if (active != null && active.app == app && appWindows.size > 1) {
+                val ordered = appWindows.sortedBy { it.zIndex }
+                ordered.first { it.id != active.id }
+            } else {
+                appWindows.maxBy { it.zIndex }
+            }
+        restore(target.id)
+        closeStartMenu()
+        closeContextMenu()
+    }
+
+    fun restore(id: String) {
+        mutate(id) { it.copy(minimized = false, zIndex = allocateZ()) }
+    }
+
     fun focus(id: String) {
         mutate(id) { it.copy(zIndex = allocateZ()) }
     }
@@ -93,7 +172,7 @@ class DesktopController(
     fun cycleWindows() {
         val candidates = windows.filterNot { it.minimized }
         if (candidates.isEmpty()) {
-            windows.maxByOrNull { it.zIndex }?.let { open(it.app) }
+            windows.maxByOrNull { it.zIndex }?.let { restore(it.id) }
             return
         }
         val active = activeWindow ?: return
@@ -172,3 +251,6 @@ class DesktopController(
 
     private fun allocateZ(): Int = nextZ++
 }
+
+fun documentWindowTitle(app: DesktopApp, document: DesktopDocument): String =
+    "${document.name} — ${app.label}"

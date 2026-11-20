@@ -44,6 +44,7 @@ fun DownloadsApp(
     repository: StorageRepository,
     rootUri: String?,
     onOpenRuntime: (PcApplicationTarget) -> Unit,
+    onOpenDocument: ((dev.pocketpc.core.desktop.DesktopDocument) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val manager =
@@ -365,7 +366,17 @@ fun DownloadsApp(
                         PocketDriveDownloadRow(
                             entry = entry,
                             onOpen = {
-                                if (!entry.directory) {
+                                val openInShell = onOpenDocument
+                                if (!entry.directory && openInShell != null) {
+                                    openInShell(
+                                        dev.pocketpc.core.desktop.DesktopDocument(
+                                            uri = entry.uri,
+                                            name = entry.name,
+                                            mimeType = entry.mimeType,
+                                            sizeBytes = entry.size,
+                                        )
+                                    )
+                                } else if (!entry.directory) {
                                     repository
                                         .openFile(entry)
                                         .onFailure { error ->

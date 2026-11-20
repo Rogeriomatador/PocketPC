@@ -1,5 +1,7 @@
 package dev.pocketpc.core
 
+import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.view.KeyEvent
@@ -15,13 +17,22 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.core.view.ViewCompat
 import dev.pocketpc.core.desktop.DesktopCommand
+import dev.pocketpc.core.desktop.DesktopOpenRequest
+import dev.pocketpc.core.desktop.firstWebAddress
 import dev.pocketpc.core.ui.PocketPcApp
 import dev.pocketpc.core.update.PocketPcUpdateScheduler
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.receiveAsFlow
 
 class MainActivity : ComponentActivity() {
     private val desktopCommands =
         MutableSharedFlow<DesktopCommand>(extraBufferCapacity = 32)
+
+    // Files/addresses received from other apps. A channel keeps a request
+    // until the desktop is composed and collects it, exactly once.
+    private val openRequests =
+        Channel<DesktopOpenRequest>(capacity = Channel.BUFFERED)
 
     private val unhandledKeyListener =
         ViewCompat.OnUnhandledKeyEventListenerCompat { _, event ->
@@ -42,7 +53,52 @@ class MainActivity : ComponentActivity() {
         )
 
         setContent {
-            PocketPcApp(commandFlow = desktopCommands)
+            PocketPcApp(
+                commandFlow = desktopCommands,
+                openRequests = openRequests.receiveAsFlow(),
+            )
+        }
+
+        if (savedInstanceState == null) {
+            handleOpenIntent(intent)
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleOpenIntent(intent)
+    }
+
+    private fun handleOpenIntent(intent: Intent?) {
+        val request =
+            when (intent?.action) {
+                Intent.ACTION_VIEW ->
+                    intent.data
+                        ?.takeIf { it.scheme == "content" }
+                        ?.let { DesktopOpenRequest.Document(it.toString(), intent.type) }
+
+                Intent.ACTION_SEND -> {
+                    val stream: Uri? =
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+                        } else {
+                            @Suppress("DEPRECATION")
+                            intent.getParcelableExtra(Intent.EXTRA_STREAM)
+                        }
+                    when {
+                        stream != null && stream.scheme == "content" ->
+                            DesktopOpenRequest.Document(stream.toString(), intent.type)
+                        else ->
+                            firstWebAddress(intent.getStringExtra(Intent.EXTRA_TEXT))
+                                ?.let { DesktopOpenRequest.WebAddress(it) }
+                    }
+                }
+
+                else -> null
+            }
+        if (request != null) {
+            openRequests.trySend(request)
         }
     }
 

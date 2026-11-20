@@ -6,6 +6,42 @@ It can cooperate with Android desktop/freeform/display APIs, but it does not pre
 that Android applications are Windows processes or that unsupported runtime features
 already work.
 
+## Abrir qualquer arquivo como num PC — programas integrados
+
+PocketPC now has PC-style file associations: a double-click in Explorer (or
+Downloads) opens the file in the PocketPC program for its type, inside a normal
+desktop window. Every file opens in its own window, like on a desktop OS.
+
+| Tipo | Programa padrão | Recursos |
+| --- | --- | --- |
+| TXT, MD, LOG, CSV, INI, JSON, XML, código-fonte (KT, PY, JS, TS, PS1, BAT…) | **Bloco de Notas** | editar e salvar no mesmo encoding/BOM/quebra de linha, Salvar como, localizar, quebra automática, zoom de fonte, Ctrl+S / Ctrl+Shift+S / Ctrl+F / Ctrl+O, modo somente leitura para arquivos grandes ou binários |
+| PNG, JPG, WebP, GIF, BMP, HEIC/HEIF, AVIF | **Fotos** | zoom por pinça/roda do mouse/botões, arrastar, girar, anterior/próxima na mesma pasta, decodificação limitada a 4096 px |
+| MP4, MKV, WebM, MOV, 3GP / MP3, FLAC, OGG, OPUS, WAV, M4A | **Player de Mídia** | play/pausa, barra de busca, ±10 s, mudo, repetir, velocidade 0,5×–2× (codecs do próprio Android) |
+| PDF | **Leitor de PDF** | páginas contínuas, zoom 50–400 %, navegação por página (PdfRenderer do Android) |
+| ZIP, JAR | **Compactados** | navegar como pasta, abrir qualquer item no programa certo, extrair tudo para o PocketDrive com proteção contra *zip slip* e limites de tamanho |
+| HTML, SVG, atalhos `.url`/`.webloc` | **Navegador** | abre em nova aba |
+| EXE, MSI, MSIX, APPX | **Runtimes de PC** | inalterado: somente verificação de compatibilidade |
+| APK | **Instalador do Android** | inalterado |
+| DOCX, XLSX, PPTX, EPUB, 7Z, RAR e outros | **Outro aplicativo…** | entrega ao app Android instalado escolhido |
+
+- **Abrir com…** in the Explorer details pane and in the right-click / long-press
+  menu lists every program able to open the file; any file can also be opened as
+  text in the Notepad or handed to an Android app.
+- **+ Texto** creates a new text file in the current folder and opens it.
+- The Start menu lists the new programs; opened empty they offer "Abrir arquivo…".
+- Taskbar: clicking an app with several windows cycles through them; its menu lists
+  each window and offers **Nova janela** for document programs.
+- **Abrir no PocketPC** from other Android apps: PocketPC registers for
+  `ACTION_VIEW` (content URIs) and `ACTION_SEND` (files and shared links), so a file
+  opened or shared from any app shows up in the matching PocketPC program.
+
+Formats are decoded by the phone's own Android platform codecs; PocketPC does not
+bundle extra codecs. Windows `.exe` execution is still **not** implemented.
+
+Evidence: IMPLEMENTED. The pure-Kotlin association, text codec, archive-path and
+window-controller logic is covered by JVM unit tests. Android compile, lint, CI and
+physical-device validation of these programs: NOT_EXECUTED.
+
 ## Alpha 21 — PocketDrive + self-update bootstrap
 
 Alpha 21 separates PocketPC storage into logical volumes instead of treating the

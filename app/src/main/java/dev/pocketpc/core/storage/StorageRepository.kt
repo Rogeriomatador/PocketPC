@@ -513,6 +513,207 @@ class StorageRepository(private val context: Context) {
             }
         }
 
+    /**
+     * Reads up to [maxBytes] from a document. Used by the Notepad and
+     * other built-in viewers; never buffers more than requested.
+     */
+    suspend fun readBytes(
+        uriString: String,
+        maxBytes: Int,
+    ): Result<PocketFileBytes> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                require(maxBytes > 0) { "Limite de leitura inválido." }
+                val stream =
+                    context.contentResolver.openInputStream(
+                        Uri.parse(uriString)
+                    ) ?: error("O provedor não abriu o arquivo.")
+                stream.use { input ->
+                    val buffer = java.io.ByteArrayOutputStream()
+                    val chunk = ByteArray(64 * 1024)
+                    var total = 0
+                    var truncated = false
+                    while (true) {
+                        val wanted = minOf(chunk.size, maxBytes - total)
+                        if (wanted <= 0) {
+                            truncated = input.read() >= 0
+                            break
+                        }
+                        val read = input.read(chunk, 0, wanted)
+                        if (read < 0) break
+                        buffer.write(chunk, 0, read)
+                        total += read
+                    }
+                    PocketFileBytes(
+                        bytes = buffer.toByteArray(),
+                        truncated = truncated,
+                    )
+                }
+            }
+        }
+
+    /** Overwrites a document with [bytes] (truncating the old content). */
+    suspend fun writeBytes(
+        uriString: String,
+        bytes: ByteArray,
+    ): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val uri = Uri.parse(uriString)
+                val stream =
+                    runCatching {
+                        context.contentResolver.openOutputStream(uri, "wt")
+                    }.getOrNull()
+                        ?: runCatching {
+                            context.contentResolver.openOutputStream(uri, "rwt")
+                        }.getOrNull()
+                        ?: error(
+                            "O provedor não permite gravar neste arquivo."
+                        )
+                stream.use { output ->
+                    output.write(bytes)
+                    output.flush()
+                }
+                Unit
+            }
+        }
+
+    /** Creates an empty file inside a PocketDrive folder. */
+    suspend fun createFile(
+        parentUriString: String,
+        name: String,
+        mimeType: String,
+    ): Result<StorageEntry> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val cleanName = validateStorageName(name)
+                val parent = resolveDirectory(parentUriString)
+                val unique = uniqueChildName(parent, cleanName)
+                val created =
+                    checkNotNull(parent.createFile(mimeType, unique)) {
+                        "O provedor de arquivos recusou criar o arquivo."
+                    }
+                StorageEntry(
+                    name = created.name ?: unique,
+                    uri = created.uri.toString(),
+                    directory = false,
+                    size = 0L,
+                    mimeType = created.type ?: mimeType,
+                    lastModified = created.lastModified(),
+                )
+            }
+        }
+
+    /** Display name and size of a document received from another app. */
+    suspend fun describeDocument(
+        uriString: String,
+    ): Result<StorageEntry> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val uri = Uri.parse(uriString)
+                var name: String? = null
+                var size = -1L
+                if (uri.scheme == "file") {
+                    val file = File(requireNotNull(uri.path))
+                    name = file.name
+                    size = file.length()
+                } else {
+                    context.contentResolver.query(
+                        uri,
+                        arrayOf(
+                            android.provider.OpenableColumns.DISPLAY_NAME,
+                            android.provider.OpenableColumns.SIZE,
+                        ),
+                        null,
+                        null,
+                        null,
+                    )?.use { cursor ->
+                        if (cursor.moveToFirst()) {
+                            val nameIndex =
+                                cursor.getColumnIndex(
+                                    android.provider.OpenableColumns.DISPLAY_NAME
+                                )
+                            val sizeIndex =
+                                cursor.getColumnIndex(
+                                    android.provider.OpenableColumns.SIZE
+                                )
+                            if (nameIndex >= 0 && !cursor.isNull(nameIndex)) {
+                                name = cursor.getString(nameIndex)
+                            }
+                            if (sizeIndex >= 0 && !cursor.isNull(sizeIndex)) {
+                                size = cursor.getLong(sizeIndex)
+                            }
+                        }
+                    }
+                }
+                val resolvedName =
+                    name?.takeIf { it.isNotBlank() }
+                        ?: uri.lastPathSegment
+                            ?.substringAfterLast('/')
+                            ?.takeIf { it.isNotBlank() }
+                        ?: "arquivo"
+                StorageEntry(
+                    name = resolvedName,
+                    uri = uriString,
+                    directory = false,
+                    size = size,
+                    mimeType = runCatching {
+                        context.contentResolver.getType(uri)
+                    }.getOrNull(),
+                    lastModified = 0L,
+                )
+            }
+        }
+
+    /**
+     * Hands a file to an installed Android application. With [chooser]
+     * Android always shows the app picker ("Abrir com").
+     */
+    fun openWithAndroid(
+        uriString: String,
+        name: String,
+        mimeType: String?,
+        chooser: Boolean,
+    ): Result<Unit> =
+        runCatching {
+            val parsed = Uri.parse(uriString)
+            val uri =
+                if (parsed.scheme == "file") {
+                    androidx.core.content.FileProvider.getUriForFile(
+                        context,
+                        "${context.packageName}.files",
+                        File(requireNotNull(parsed.path)),
+                    )
+                } else {
+                    parsed
+                }
+            val type = pocketGuessMimeType(name, mimeType)
+            val view =
+                Intent(Intent.ACTION_VIEW).apply {
+                    setDataAndType(uri, type)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+            val intent =
+                if (chooser) {
+                    Intent.createChooser(view, "Abrir “$name” com").apply {
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                } else {
+                    view
+                }
+            try {
+                context.startActivity(intent)
+            } catch (error: ActivityNotFoundException) {
+                throw IllegalStateException(
+                    "Nenhum aplicativo instalado consegue abrir “$name”. " +
+                        "Procure um aplicativo compatível na Loja.",
+                    error,
+                )
+            }
+        }
+
     private fun requestAndroidPackageInstall(
         uri: Uri,
     ) {

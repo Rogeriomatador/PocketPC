@@ -162,4 +162,60 @@ class DesktopControllerTest {
             saved,
         )
     }
+
+    @Test
+    fun eachDocumentOpensInItsOwnWindowAndReopeningFocusesIt() {
+        val controller = DesktopController()
+        val a = DesktopDocument(uri = "content://a", name = "a.txt")
+        val b = DesktopDocument(uri = "content://b", name = "b.txt")
+
+        controller.openDocument(DesktopApp.NOTEPAD, a)
+        controller.openDocument(DesktopApp.NOTEPAD, b)
+        assertEquals(2, controller.windows.size)
+        assertEquals("a.txt — Bloco de Notas", controller.windows.first().title)
+
+        val first = controller.windows.first { it.document == a }
+        controller.minimize(first.id)
+        controller.openDocument(DesktopApp.NOTEPAD, a)
+
+        assertEquals(2, controller.windows.size)
+        val reopened = controller.windows.first { it.id == first.id }
+        assertFalse(reopened.minimized)
+        assertEquals(reopened.id, controller.activeWindow?.id)
+    }
+
+    @Test
+    fun replacingADocumentRetitlesTheWindow() {
+        val controller = DesktopController()
+        controller.openNewWindow(DesktopApp.NOTEPAD)
+        val id = controller.windows.single().id
+        assertEquals(null, controller.windows.single().document)
+
+        controller.replaceDocument(
+            id,
+            DesktopDocument(uri = "content://n", name = "nota.md"),
+        )
+
+        assertEquals("nota.md — Bloco de Notas", controller.windows.single().title)
+        assertTrue(DesktopApp.NOTEPAD.isDocumentApp)
+        assertFalse(DesktopApp.FILES.isDocumentApp)
+    }
+
+    @Test
+    fun taskbarActivationCyclesThroughTheWindowsOfOneApp() {
+        val controller = DesktopController()
+        controller.openDocument(DesktopApp.PHOTOS, DesktopDocument("content://1", "1.png"))
+        controller.openDocument(DesktopApp.PHOTOS, DesktopDocument("content://2", "2.png"))
+        val second = controller.activeWindow!!
+
+        controller.activateApp(DesktopApp.PHOTOS)
+        val afterFirstClick = controller.activeWindow!!
+        assertTrue(afterFirstClick.id != second.id)
+
+        controller.activateApp(DesktopApp.PHOTOS)
+        assertEquals(second.id, controller.activeWindow?.id)
+
+        controller.activateApp(DesktopApp.TERMINAL)
+        assertEquals(DesktopApp.TERMINAL, controller.activeWindow?.app)
+    }
 }

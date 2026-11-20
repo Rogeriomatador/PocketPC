@@ -73,6 +73,7 @@ import androidx.compose.ui.unit.sp
 import dev.pocketpc.core.BuildConfig
 import dev.pocketpc.core.desktop.DesktopApp
 import dev.pocketpc.core.desktop.DesktopController
+import dev.pocketpc.core.desktop.isDocumentApp
 import dev.pocketpc.core.desktop.PeripheralSnapshot
 import dev.pocketpc.core.desktop.defaultDesktopShortcuts
 import kotlinx.coroutines.delay
@@ -556,6 +557,143 @@ fun AppIconTile(
                         center = Offset(center.x, h * 0.65f),
                     )
                 }
+
+                DesktopApp.NOTEPAD -> {
+                    drawRoundRect(
+                        color = white,
+                        topLeft = Offset(w * 0.18f, h * 0.08f),
+                        size = Size(w * 0.64f, h * 0.84f),
+                        cornerRadius =
+                            androidx.compose.ui.geometry.CornerRadius(
+                                w * 0.08f,
+                                w * 0.08f,
+                            ),
+                        style = stroke,
+                    )
+                    listOf(0.32f, 0.50f, 0.68f).forEach { y ->
+                        drawLine(
+                            white,
+                            Offset(w * 0.32f, h * y),
+                            Offset(w * 0.68f, h * y),
+                            line,
+                            StrokeCap.Round,
+                        )
+                    }
+                }
+
+                DesktopApp.PHOTOS -> {
+                    drawRoundRect(
+                        color = white,
+                        topLeft = Offset(w * 0.06f, h * 0.16f),
+                        size = Size(w * 0.88f, h * 0.68f),
+                        cornerRadius =
+                            androidx.compose.ui.geometry.CornerRadius(
+                                w * 0.08f,
+                                w * 0.08f,
+                            ),
+                        style = stroke,
+                    )
+                    drawCircle(
+                        color = white,
+                        radius = w * 0.08f,
+                        center = Offset(w * 0.32f, h * 0.36f),
+                    )
+                    drawLine(
+                        white,
+                        Offset(w * 0.16f, h * 0.74f),
+                        Offset(w * 0.44f, h * 0.48f),
+                        line,
+                        StrokeCap.Round,
+                    )
+                    drawLine(
+                        white,
+                        Offset(w * 0.44f, h * 0.48f),
+                        Offset(w * 0.60f, h * 0.62f),
+                        line,
+                        StrokeCap.Round,
+                    )
+                    drawLine(
+                        white,
+                        Offset(w * 0.60f, h * 0.62f),
+                        Offset(w * 0.84f, h * 0.40f),
+                        line,
+                        StrokeCap.Round,
+                    )
+                }
+
+                DesktopApp.MEDIA_PLAYER -> {
+                    drawCircle(
+                        color = white,
+                        radius = this.size.minDimension * 0.42f,
+                        center = center,
+                        style = stroke,
+                    )
+                    val triangle =
+                        androidx.compose.ui.graphics.Path().apply {
+                            moveTo(w * 0.40f, h * 0.30f)
+                            lineTo(w * 0.72f, h * 0.50f)
+                            lineTo(w * 0.40f, h * 0.70f)
+                            close()
+                        }
+                    drawPath(triangle, white)
+                }
+
+                DesktopApp.PDF_READER -> {
+                    drawRoundRect(
+                        color = white,
+                        topLeft = Offset(w * 0.18f, h * 0.08f),
+                        size = Size(w * 0.64f, h * 0.84f),
+                        cornerRadius =
+                            androidx.compose.ui.geometry.CornerRadius(
+                                w * 0.06f,
+                                w * 0.06f,
+                            ),
+                        style = stroke,
+                    )
+                    drawRoundRect(
+                        color = white,
+                        topLeft = Offset(w * 0.08f, h * 0.48f),
+                        size = Size(w * 0.84f, h * 0.26f),
+                        cornerRadius =
+                            androidx.compose.ui.geometry.CornerRadius(
+                                w * 0.05f,
+                                w * 0.05f,
+                            ),
+                    )
+                }
+
+                DesktopApp.ARCHIVES -> {
+                    drawRoundRect(
+                        color = white,
+                        topLeft = Offset(w * 0.12f, h * 0.10f),
+                        size = Size(w * 0.76f, h * 0.80f),
+                        cornerRadius =
+                            androidx.compose.ui.geometry.CornerRadius(
+                                w * 0.08f,
+                                w * 0.08f,
+                            ),
+                        style = stroke,
+                    )
+                    listOf(0.20f, 0.34f, 0.48f).forEach { y ->
+                        drawLine(
+                            white,
+                            Offset(w * 0.44f, h * y),
+                            Offset(w * 0.56f, h * y),
+                            line,
+                            StrokeCap.Round,
+                        )
+                    }
+                    drawRoundRect(
+                        color = white,
+                        topLeft = Offset(w * 0.38f, h * 0.56f),
+                        size = Size(w * 0.24f, h * 0.18f),
+                        cornerRadius =
+                            androidx.compose.ui.geometry.CornerRadius(
+                                w * 0.04f,
+                                w * 0.04f,
+                            ),
+                    )
+                }
             }
         }
     }
@@ -771,7 +909,7 @@ fun TaskbarV2(
                                     onClick = {
                                         taskbarMenuTarget =
                                             null
-                                        desktop.open(app)
+                                        desktop.activateApp(app)
                                     },
                                     onLongClick = {
                                         desktop
@@ -897,6 +1035,36 @@ private fun TaskbarAppMenu(
                 onDismiss()
             },
         )
+
+        val appWindows = desktop.windows.filter { it.app == app }
+        if (appWindows.size > 1) {
+            appWindows.forEach { candidate ->
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            candidate.title,
+                            maxLines = 1,
+                        )
+                    },
+                    onClick = {
+                        desktop.restore(candidate.id)
+                        onDismiss()
+                    },
+                )
+            }
+        }
+
+        if (app.isDocumentApp) {
+            DropdownMenuItem(
+                text = {
+                    Text("Nova janela")
+                },
+                onClick = {
+                    desktop.openNewWindow(app)
+                    onDismiss()
+                },
+            )
+        }
 
         if (window != null) {
             DropdownMenuItem(

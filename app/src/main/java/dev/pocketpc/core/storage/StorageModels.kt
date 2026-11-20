@@ -13,3 +13,9 @@ data class StorageListing(
     val directoryName: String,
     val entries: List<StorageEntry>,
 )
+
+/** Bytes read from a document, possibly only its first part. */
+class PocketFileBytes(
+    val bytes: ByteArray,
+    val truncated: Boolean,
+)

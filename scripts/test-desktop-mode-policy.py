@@ -33,9 +33,15 @@ CHECKS = {
         "android.hardware.type.pc",
         'android:required="false"',
         "android.intent.category.LAUNCHER",
+        "android.intent.action.VIEW",
+        "androidx.core.content.FileProvider",
+        'android:launchMode="singleTask"',
     ),
     "app/src/main/java/dev/pocketpc/core/ui/PocketPcApp.kt": (
         "commandFlow: Flow<DesktopCommand>",
+        "openRequests: Flow<DesktopOpenRequest>",
+        "fun openDocument(",
+        "OpenWithDialog(",
         "DesktopIconsV2(",
         "TaskbarV2(",
         "StartMenuV2(",
@@ -131,6 +137,47 @@ CHECKS = {
         '"Corrigir nome"',
         "sanitizePocketImportedFileName",
         '"Pesquisar nesta pasta"',
+    ),
+    "app/src/main/java/dev/pocketpc/core/storage/PocketFileAssociations.kt": (
+        "fun pocketFileKind(",
+        "fun pocketOpenersFor(",
+        "PocketOpener.NOTEPAD",
+        "PocketOpener.ANDROID_APP",
+        "fun parseInternetShortcut(",
+        "fun safeArchiveEntrySegments(",
+    ),
+    "app/src/main/java/dev/pocketpc/core/storage/PocketArchives.kt": (
+        "safeArchiveEntrySegments(entry.name)",
+        "MAX_EXTRACTED_BYTES",
+        "MAX_EXTRACTED_FILES",
+        "IBM437",
+    ),
+    "app/src/main/java/dev/pocketpc/core/ui/DocumentCommon.kt": (
+        "fun OpenWithDialog(",
+        "fun rememberDocumentPicker(",
+    ),
+    "app/src/main/java/dev/pocketpc/core/ui/NotepadApp.kt": (
+        "encodePocketText(",
+        "looksLikeBinary(",
+        "CreateDocument",
+        "Key.S",
+    ),
+    "app/src/main/java/dev/pocketpc/core/ui/PdfReaderApp.kt": (
+        "PdfRenderer",
+        "limitedParallelism(1)",
+        "NonCancellable",
+    ),
+    "app/src/main/java/dev/pocketpc/core/ui/PhotosApp.kt": (
+        "ImageDecoder",
+        "PHOTOS_MAX_EDGE_PX",
+        "PointerEventType.Scroll",
+    ),
+    "app/src/main/java/dev/pocketpc/core/ui/MediaPlayerApp.kt": (
+        "VideoView",
+        "stopPlayback()",
+    ),
+    "app/src/main/res/xml/pocketpc_file_paths.xml": (
+        "pocketpc-archive-open/",
     ),
     "app/src/main/java/dev/pocketpc/core/ui/WallpaperViewportMath.kt": (
         "WallpaperViewportGeometry",

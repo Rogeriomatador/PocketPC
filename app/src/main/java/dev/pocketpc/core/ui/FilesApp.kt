@@ -17,11 +17,15 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.pocketpc.core.desktop.DesktopDocument
 import dev.pocketpc.core.runtime.PcApplicationTarget
 import dev.pocketpc.core.storage.PocketDownloadImporter
 import dev.pocketpc.core.storage.PocketDriveDirectory
 import dev.pocketpc.core.storage.PocketDriveMount
 import dev.pocketpc.core.storage.PocketFileClass
+import dev.pocketpc.core.storage.PocketOpener
+import dev.pocketpc.core.storage.pocketDefaultOpener
+import dev.pocketpc.core.storage.pocketFileKind
 import dev.pocketpc.core.storage.classifyPocketFile
 import dev.pocketpc.core.storage.StorageEntry
 import dev.pocketpc.core.storage.StorageListing
@@ -43,6 +47,8 @@ fun FilesApp(
     onChooseStorage: () -> Unit,
     onDisconnectStorage: () -> Unit,
     onOpenRuntime: (PcApplicationTarget) -> Unit,
+    onOpenDocument: (DesktopDocument, PocketOpener?) -> Unit = { _, _ -> },
+    onOpenWith: (DesktopDocument) -> Unit = {},
 ) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current.applicationContext
@@ -76,6 +82,11 @@ fun FilesApp(
     var renameOpen by remember { mutableStateOf(false) }
     var renameName by remember { mutableStateOf("") }
     var deleteOpen by remember { mutableStateOf(false) }
+    var createTextOpen by remember { mutableStateOf(false) }
+    var createTextName by remember { mutableStateOf("") }
+    var contextMenuUri by remember(currentUri) {
+        mutableStateOf<String?>(null)
+    }
 
     val selected =
         listing?.entries
@@ -149,6 +160,15 @@ fun FilesApp(
         refreshToken++
     }
 
+    fun documentFor(entry: StorageEntry): DesktopDocument =
+        DesktopDocument(
+            uri = entry.uri,
+            name = entry.name,
+            mimeType = entry.mimeType,
+            sizeBytes = entry.size,
+            parentUri = currentUri,
+        )
+
     fun openEntry(entry: StorageEntry) {
         if (entry.directory) {
             pathStack = pathStack + entry.uri
@@ -156,9 +176,9 @@ fun FilesApp(
             return
         }
 
+        error = null
         when (classifyPocketFile(entry.name)) {
-            PocketFileClass.PC_INSTALLER -> {
-                error = null
+            PocketFileClass.PC_INSTALLER ->
                 onOpenRuntime(
                     PcApplicationTarget(
                         uri = entry.uri,
@@ -166,15 +186,15 @@ fun FilesApp(
                         sizeBytes = entry.size,
                     )
                 )
-            }
 
             else ->
-                repository.openFile(entry)
-                    .onFailure {
-                        error =
-                            it.message
-                                ?: "Não foi possível abrir o arquivo."
-                    }
+                onOpenDocument(documentFor(entry), null)
+        }
+    }
+
+    fun openEntryWith(entry: StorageEntry) {
+        if (!entry.directory) {
+            onOpenWith(documentFor(entry))
         }
     }
 
@@ -272,6 +292,10 @@ fun FilesApp(
                         createFolderName = ""
                         createFolderOpen = true
                     },
+                    onNewTextFile = {
+                        createTextName = "Novo documento de texto.txt"
+                        createTextOpen = true
+                    },
                 )
 
                 if (compactExplorer) {
@@ -345,18 +369,49 @@ fun FilesApp(
                             items = visibleEntries,
                             key = { it.uri },
                         ) { entry ->
-                            FileTableRow(
-                                compact = compactExplorer,
-                                entry = entry,
-                                selected =
-                                    entry.uri == selectedUri,
-                                onSelect = {
-                                    selectedUri = entry.uri
-                                },
-                                onOpen = {
-                                    openEntry(entry)
-                                },
-                            )
+                            Box {
+                                FileTableRow(
+                                    compact = compactExplorer,
+                                    entry = entry,
+                                    selected =
+                                        entry.uri == selectedUri,
+                                    onSelect = {
+                                        selectedUri = entry.uri
+                                    },
+                                    onOpen = {
+                                        openEntry(entry)
+                                    },
+                                    onContextMenu = {
+                                        selectedUri = entry.uri
+                                        contextMenuUri = entry.uri
+                                    },
+                                )
+                                ExplorerItemMenu(
+                                    entry = entry,
+                                    expanded =
+                                        contextMenuUri == entry.uri,
+                                    onDismiss = {
+                                        contextMenuUri = null
+                                    },
+                                    onOpen = {
+                                        contextMenuUri = null
+                                        openEntry(entry)
+                                    },
+                                    onOpenWith = {
+                                        contextMenuUri = null
+                                        openEntryWith(entry)
+                                    },
+                                    onRename = {
+                                        contextMenuUri = null
+                                        renameName = entry.name
+                                        renameOpen = true
+                                    },
+                                    onDelete = {
+                                        contextMenuUri = null
+                                        deleteOpen = true
+                                    },
+                                )
+                            }
                         }
                     }
                 }
@@ -398,6 +453,9 @@ fun FilesApp(
                     entry = selected,
                     onOpen = {
                         selected?.let(::openEntry)
+                    },
+                    onOpenWith = {
+                        selected?.let(::openEntryWith)
                     },
                     onRename = {
                         selected?.let {
@@ -447,6 +505,41 @@ fun FilesApp(
                                 error =
                                     it.message
                                         ?: "Falha ao criar pasta."
+                            }
+                    }
+                }
+            },
+        )
+    }
+
+    if (createTextOpen) {
+        NameDialog(
+            title = "Novo arquivo de texto",
+            value = createTextName,
+            confirmLabel = "Criar",
+            onValueChange = { createTextName = it },
+            onDismiss = { createTextOpen = false },
+            onConfirm = {
+                val parent = currentUri
+                if (parent != null) {
+                    scope.launch {
+                        repository.createFile(
+                            parent,
+                            createTextName,
+                            "text/plain",
+                        )
+                            .onSuccess { created ->
+                                createTextOpen = false
+                                refresh()
+                                onOpenDocument(
+                                    documentFor(created),
+                                    PocketOpener.NOTEPAD,
+                                )
+                            }
+                            .onFailure {
+                                error =
+                                    it.message
+                                        ?: "Falha ao criar o arquivo."
                             }
                     }
                 }
@@ -789,6 +882,7 @@ private fun ExplorerToolbar(
     onRoot: () -> Unit,
     onRefresh: () -> Unit,
     onNewFolder: () -> Unit,
+    onNewTextFile: () -> Unit,
 ) {
     Surface(
         tonalElevation = 1.dp,
@@ -826,6 +920,13 @@ private fun ExplorerToolbar(
                     wide = true,
                     onClick = onNewFolder,
                 )
+                if (!compact) {
+                    SmallExplorerButton(
+                        "+ Texto",
+                        wide = true,
+                        onClick = onNewTextFile,
+                    )
+                }
 
                 Text(
                     pathLabel,
@@ -954,6 +1055,7 @@ private fun FileTableRow(
     selected: Boolean,
     onSelect: () -> Unit,
     onOpen: () -> Unit,
+    onContextMenu: () -> Unit,
 ) {
     Row(
         modifier = Modifier
@@ -966,9 +1068,11 @@ private fun FileTableRow(
                     MaterialTheme.colorScheme.surface
                 }
             )
+            .desktopSecondaryClick(onContextMenu)
             .combinedClickable(
                 onClick = onSelect,
                 onDoubleClick = onOpen,
+                onLongClick = onContextMenu,
             )
             .padding(
                 horizontal = 10.dp,
@@ -982,7 +1086,10 @@ private fun FileTableRow(
         ) {
             Text(
                 fileGlyph(entry),
-                modifier = Modifier.width(24.dp),
+                modifier = Modifier.width(36.dp),
+                fontSize = 9.sp,
+                maxLines = 1,
+                color = MaterialTheme.colorScheme.primary,
             )
             Text(
                 entry.name,
@@ -1022,6 +1129,7 @@ private fun FileTableRow(
 private fun ExplorerDetailsPane(
     entry: StorageEntry?,
     onOpen: () -> Unit,
+    onOpenWith: () -> Unit,
     onRename: () -> Unit,
     onFixName: () -> Unit,
     onDelete: () -> Unit,
@@ -1114,9 +1222,21 @@ private fun ExplorerDetailsPane(
                             PocketFileClass.PC_INSTALLER ->
                             "Ver compatibilidade"
                         else ->
-                            "Abrir arquivo"
+                            "Abrir com " +
+                                pocketDefaultOpener(
+                                    entry.name,
+                                    entry.mimeType,
+                                ).label.removeSuffix("…")
                     }
                 )
+            }
+            if (!entry.directory) {
+                OutlinedButton(
+                    onClick = onOpenWith,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("Abrir com…")
+                }
             }
             val cleanedName =
                 sanitizePocketImportedFileName(
@@ -1209,15 +1329,9 @@ private fun fileGlyph(
 ): String {
     if (entry.directory) return "▣"
 
-    return when (
-        classifyPocketFile(entry.name)
-    ) {
-        PocketFileClass.PC_INSTALLER -> "PC"
-        PocketFileClass.ANDROID_PACKAGE -> "APK"
-        PocketFileClass.ARCHIVE -> "ZIP"
-        PocketFileClass.DISK_IMAGE -> "IMG"
-        PocketFileClass.GENERIC -> "•"
-    }
+    return pocketKindGlyph(
+        pocketFileKind(entry.name, entry.mimeType)
+    )
 }
 
 private fun fileTypeLabel(
@@ -1237,10 +1351,8 @@ private fun fileTypeLabel(
         PocketFileClass.DISK_IMAGE ->
             "Imagem de disco"
         PocketFileClass.GENERIC ->
-            entry.mimeType
-                ?.substringAfterLast('/')
-                ?.ifBlank { "Arquivo" }
-                ?: "Arquivo"
+            pocketFileKind(entry.name, entry.mimeType)
+                .label
     }
 }
 
@@ -1275,4 +1387,44 @@ private fun formatModified(epochMillis: Long): String {
             .withZone(ZoneId.systemDefault())
             .format(Instant.ofEpochMilli(epochMillis))
     }.getOrDefault("—")
+}
+
+@Composable
+private fun ExplorerItemMenu(
+    entry: StorageEntry,
+    expanded: Boolean,
+    onDismiss: () -> Unit,
+    onOpen: () -> Unit,
+    onOpenWith: () -> Unit,
+    onRename: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    DropdownMenu(
+        expanded = expanded,
+        onDismissRequest = onDismiss,
+    ) {
+        DropdownMenuItem(
+            text = {
+                Text(
+                    if (entry.directory) "Abrir pasta" else "Abrir",
+                )
+            },
+            onClick = onOpen,
+        )
+        if (!entry.directory) {
+            DropdownMenuItem(
+                text = { Text("Abrir com…") },
+                onClick = onOpenWith,
+            )
+        }
+        HorizontalDivider()
+        DropdownMenuItem(
+            text = { Text("Renomear") },
+            onClick = onRename,
+        )
+        DropdownMenuItem(
+            text = { Text("Excluir") },
+            onClick = onDelete,
+        )
+    }
 }

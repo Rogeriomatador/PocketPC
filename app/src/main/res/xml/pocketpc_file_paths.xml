@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Files PocketPC may hand to other Android apps ("Abrir com").
+     Only the cache used for files extracted from archives is exposed. -->
+<paths>
+    <cache-path
+        name="archive-open"
+        path="pocketpc-archive-open/" />
+</paths>

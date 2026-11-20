@@ -46,6 +46,8 @@ internal const val POCKETPC_HOME = "https://www.google.com/"
 
 data class BrowserTabState(val id: Long, val title: String, val url: String)
 
+data class BrowserExternalOpen(val serial: Long, val previousTabId: Long, val tabId: Long)
+
 class BrowserSessionState {
     private var nextTabId = 2L
     private val webViewStates = mutableMapOf<Long, Bundle>()
@@ -62,6 +64,22 @@ class BrowserSessionState {
         activeTabId = tab.id
         return tab
     }
+
+    /** Pending request from outside the browser (Explorer, other apps). */
+    var externalOpen by mutableStateOf<BrowserExternalOpen?>(null)
+        private set
+    private var externalSerial = 0L
+
+    /** Opens [url] in a new tab even while the browser window is open. */
+    fun openExternal(url: String, title: String = "Nova aba") {
+        val previous = activeTabId
+        val tab = BrowserTabState(nextTabId++, title, url)
+        tabs += tab
+        activeTabId = tab.id
+        externalOpen = BrowserExternalOpen(externalSerial++, previous, tab.id)
+    }
+
+    fun consumeExternalOpen() { externalOpen = null }
 
     fun selectTab(id: Long) { if (tabs.any { it.id == id }) activeTabId = id }
 
@@ -130,6 +148,17 @@ fun BrowserApp(
     fun saveState() {
         val view = webView ?: return
         session.saveWebViewState(session.activeTabId, Bundle().also(view::saveState))
+    }
+    LaunchedEffect(session.externalOpen, webView) {
+        val request = session.externalOpen ?: return@LaunchedEffect
+        val view = webView ?: return@LaunchedEffect
+        if (session.activeTabId == request.tabId) {
+            session.saveWebViewState(request.previousTabId, Bundle().also(view::saveState))
+            address = session.activeTab.url
+            view.clearHistory()
+            view.loadUrl(session.activeTab.url)
+        }
+        session.consumeExternalOpen()
     }
     fun loadTab(tab: BrowserTabState) {
         saveState()
@@ -470,6 +499,8 @@ fun BrowserApp(
                     setDownloadListener(DownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
                         enqueueDownload(activityContext, storage, url, userAgent, contentDisposition, mimeType)
                     })
+                    // A fresh WebView already loads the externally requested tab.
+                    session.consumeExternalOpen()
                     val restored = session.webViewState(session.activeTabId)?.let(::restoreState)
                     if (restored == null) loadUrl(session.activeTab.url)
                 }

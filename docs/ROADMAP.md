@@ -111,6 +111,20 @@ Until steps 2–11 actually execute, Alpha 21 SOFTWARE/PHYSICAL remain NOT_EXECU
 Automatic remote delivery remains separately BLOCKED until a stable signed APK is
 published.
 
+## Built-in programs / file associations — implemented in source
+
+- PC-style association table (`PocketFileAssociations.kt`) with default program and
+  "Abrir com" list per file type;
+- Bloco de Notas (edit/save preserving encoding, BOM and line endings);
+- Fotos, Player de Mídia, Leitor de PDF and Compactados (ZIP browse/extract);
+- HTML and Internet shortcuts open in the browser;
+- one window per document, taskbar window cycling and "Nova janela";
+- Explorer context menu, "Abrir com…" and "+ Texto";
+- "Abrir no PocketPC" for files/links from other Android apps.
+
+Gate: Android compile, lint, APK assembly and physical validation of each program
+remain NOT_EXECUTED until the Windows validation chain runs on this HEAD.
+
 ## Next desktop milestones
 
 ### Explorer / productivity

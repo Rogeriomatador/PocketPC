@@ -30,6 +30,8 @@ import dev.pocketpc.core.desktop.DesktopApp
 import dev.pocketpc.core.desktop.DesktopCommand
 import dev.pocketpc.core.desktop.DesktopCapabilityMonitor
 import dev.pocketpc.core.desktop.DesktopController
+import dev.pocketpc.core.desktop.DesktopDocument
+import dev.pocketpc.core.desktop.DesktopOpenRequest
 import dev.pocketpc.core.desktop.DesktopPeripheralMonitor
 import dev.pocketpc.core.desktop.DesktopPinStore
 import dev.pocketpc.core.desktop.DesktopWindow
@@ -44,16 +46,27 @@ import dev.pocketpc.core.runtime.RootfsLinkManager
 import dev.pocketpc.core.runtime.RuntimeInstallManager
 import dev.pocketpc.core.runtime.RuntimePackageManager
 import dev.pocketpc.core.storage.PocketDownloadImporter
+import dev.pocketpc.core.storage.PocketFileKind
+import dev.pocketpc.core.storage.PocketOpener
+import dev.pocketpc.core.storage.StorageEntry
 import dev.pocketpc.core.storage.StorageRepository
+import dev.pocketpc.core.storage.parseInternetShortcut
+import dev.pocketpc.core.storage.pocketDefaultOpener
+import dev.pocketpc.core.storage.pocketFileKind
 import dev.pocketpc.core.system.collectSystemSnapshot
 import dev.pocketpc.core.telemetry.TelemetryMonitor
 import dev.pocketpc.core.terminal.LocalShellEngine
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 @Composable
-fun PocketPcApp(commandFlow: Flow<DesktopCommand>) {
+fun PocketPcApp(
+    commandFlow: Flow<DesktopCommand>,
+    openRequests: Flow<DesktopOpenRequest> = emptyFlow(),
+) {
     val context = LocalContext.current
     val appContext = context.applicationContext
     val scope = rememberCoroutineScope()
@@ -144,6 +157,91 @@ fun PocketPcApp(commandFlow: Flow<DesktopCommand>) {
         runtimeTargetSize = 0L
     }
 
+    var openWithTarget by remember {
+        mutableStateOf<DesktopDocument?>(null)
+    }
+    var shellMessage by remember {
+        mutableStateOf<String?>(null)
+    }
+
+    fun openWithAndroid(document: DesktopDocument, chooser: Boolean = true) {
+        storage.openWithAndroid(
+            uriString = document.uri,
+            name = document.name,
+            mimeType = document.mimeType,
+            chooser = chooser,
+        ).onFailure {
+            shellMessage = it.message ?: "Não foi possível abrir o arquivo."
+        }
+    }
+
+    /**
+     * Opens a file like a desktop shell: the default program for its type,
+     * or the program picked in "Abrir com".
+     */
+    fun openDocument(
+        document: DesktopDocument,
+        requested: PocketOpener? = null,
+    ) {
+        val opener =
+            requested ?: pocketDefaultOpener(document.name, document.mimeType)
+        when (opener) {
+            PocketOpener.NOTEPAD ->
+                desktop.openDocument(DesktopApp.NOTEPAD, document)
+            PocketOpener.PHOTOS ->
+                desktop.openDocument(DesktopApp.PHOTOS, document)
+            PocketOpener.MEDIA_PLAYER ->
+                desktop.openDocument(DesktopApp.MEDIA_PLAYER, document)
+            PocketOpener.PDF_READER ->
+                desktop.openDocument(DesktopApp.PDF_READER, document)
+            PocketOpener.ARCHIVES ->
+                desktop.openDocument(DesktopApp.ARCHIVES, document)
+            PocketOpener.BROWSER ->
+                scope.launch {
+                    val kind = pocketFileKind(document.name, document.mimeType)
+                    val url =
+                        if (kind == PocketFileKind.INTERNET_SHORTCUT) {
+                            storage.readBytes(document.uri, 64 * 1024)
+                                .getOrNull()
+                                ?.let { parseInternetShortcut(String(it.bytes, Charsets.UTF_8)) }
+                        } else {
+                            document.uri
+                        }
+                    if (url == null) {
+                        shellMessage = "O atalho “${document.name}” não contém um endereço da web válido."
+                    } else {
+                        browserSession.openExternal(url, document.name)
+                        desktop.open(DesktopApp.BROWSER)
+                    }
+                }
+            PocketOpener.PC_RUNTIME -> {
+                selectRuntimeTarget(
+                    PcApplicationTarget(
+                        uri = document.uri,
+                        fileName = document.name,
+                        sizeBytes = document.sizeBytes.coerceAtLeast(0L),
+                    )
+                )
+                desktop.open(DesktopApp.RUNTIMES)
+            }
+            PocketOpener.ANDROID_INSTALLER ->
+                storage.openFile(
+                    StorageEntry(
+                        name = document.name,
+                        uri = document.uri,
+                        directory = false,
+                        size = document.sizeBytes,
+                        mimeType = document.mimeType,
+                        lastModified = 0L,
+                    )
+                ).onFailure {
+                    shellMessage = it.message ?: "Não foi possível instalar o pacote."
+                }
+            PocketOpener.ANDROID_APP ->
+                openWithAndroid(document, chooser = requested != null)
+        }
+    }
+
     var wallpaperEditorUri by remember {
         mutableStateOf<String?>(null)
     }
@@ -228,6 +326,41 @@ fun PocketPcApp(commandFlow: Flow<DesktopCommand>) {
                 context = appContext,
                 storage = storage,
             )
+        }
+    }
+
+    LaunchedEffect(shellMessage) {
+        if (shellMessage != null) {
+            delay(6_000)
+            shellMessage = null
+        }
+    }
+
+    LaunchedEffect(openRequests) {
+        openRequests.collect { request ->
+            when (request) {
+                is DesktopOpenRequest.WebAddress -> {
+                    browserSession.openExternal(request.url)
+                    desktop.open(DesktopApp.BROWSER)
+                }
+                is DesktopOpenRequest.Document -> {
+                    val described =
+                        storage.describeDocument(request.uri).getOrNull()
+                    val document =
+                        DesktopDocument(
+                            uri = request.uri,
+                            name = described?.name ?: "arquivo",
+                            mimeType = request.mimeType ?: described?.mimeType,
+                            sizeBytes = described?.size ?: -1L,
+                        )
+                    // Unknown types would bounce back to Android; ask instead.
+                    if (pocketDefaultOpener(document.name, document.mimeType) == PocketOpener.ANDROID_APP) {
+                        openWithTarget = document
+                    } else {
+                        openDocument(document)
+                    }
+                }
+            }
         }
     }
 
@@ -342,6 +475,12 @@ fun PocketPcApp(commandFlow: Flow<DesktopCommand>) {
                                     DesktopApp.RUNTIMES
                                 )
                             },
+                            onOpenDocument = { document, opener ->
+                                openDocument(document, opener)
+                            },
+                            onOpenWith = { document ->
+                                openWithTarget = document
+                            },
                         )
                         DesktopApp.TERMINAL -> TerminalApp(terminal)
                         DesktopApp.APPS -> InstalledAppsApp(desktopCapabilities)
@@ -354,6 +493,9 @@ fun PocketPcApp(commandFlow: Flow<DesktopCommand>) {
                                     desktop.open(
                                         DesktopApp.RUNTIMES
                                     )
+                                },
+                                onOpenDocument = { document ->
+                                    openDocument(document)
                                 },
                             )
                         DesktopApp.STORE -> StoreApp()
@@ -425,6 +567,62 @@ fun PocketPcApp(commandFlow: Flow<DesktopCommand>) {
                             desktopCapabilities = desktopCapabilities,
                         )
                         DesktopApp.PERFORMANCE -> PerformanceApp(sample)
+                        DesktopApp.NOTEPAD -> NotepadApp(
+                            document = window.document,
+                            storage = storage,
+                            onDocumentChanged = { document ->
+                                desktop.replaceDocument(window.id, document)
+                            },
+                            onTitleChanged = { title ->
+                                desktop.setTitle(window.id, title)
+                            },
+                            onOpenWithAndroid = { document ->
+                                openWithTarget = document
+                            },
+                        )
+                        DesktopApp.PHOTOS -> PhotosApp(
+                            document = window.document,
+                            storage = storage,
+                            onNavigate = { document ->
+                                desktop.replaceDocument(window.id, document)
+                            },
+                            onOpenWithAndroid = { document ->
+                                openWithTarget = document
+                            },
+                        )
+                        DesktopApp.MEDIA_PLAYER -> MediaPlayerApp(
+                            document = window.document,
+                            storage = storage,
+                            onDocumentChanged = { document ->
+                                desktop.replaceDocument(window.id, document)
+                            },
+                            onOpenWithAndroid = { document ->
+                                openWithTarget = document
+                            },
+                        )
+                        DesktopApp.PDF_READER -> PdfReaderApp(
+                            document = window.document,
+                            storage = storage,
+                            onDocumentChanged = { document ->
+                                desktop.replaceDocument(window.id, document)
+                            },
+                            onOpenWithAndroid = { document ->
+                                openWithTarget = document
+                            },
+                        )
+                        DesktopApp.ARCHIVES -> ArchivesApp(
+                            document = window.document,
+                            storage = storage,
+                            onDocumentChanged = { document ->
+                                desktop.replaceDocument(window.id, document)
+                            },
+                            onOpenExtracted = { document ->
+                                openDocument(document)
+                            },
+                            onOpenWithAndroid = { document ->
+                                openWithTarget = document
+                            },
+                        )
                     }
                 }
             }
@@ -473,6 +671,38 @@ fun PocketPcApp(commandFlow: Flow<DesktopCommand>) {
                     firstRunStore.complete()
                     showFirstRun = false
                 },
+            )
+        }
+
+        shellMessage?.let { message ->
+            Surface(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(start = 16.dp, end = 16.dp, bottom = 72.dp)
+                    .widthIn(max = 520.dp)
+                    .clickable { shellMessage = null },
+                shape = RoundedCornerShape(12.dp),
+                tonalElevation = 8.dp,
+                shadowElevation = 10.dp,
+                color = MaterialTheme.colorScheme.inverseSurface,
+            ) {
+                Text(
+                    message,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    color = MaterialTheme.colorScheme.inverseOnSurface,
+                    fontSize = 12.sp,
+                )
+            }
+        }
+
+        openWithTarget?.let { target ->
+            OpenWithDialog(
+                document = target,
+                onPick = { opener ->
+                    openWithTarget = null
+                    openDocument(target, opener)
+                },
+                onDismiss = { openWithTarget = null },
             )
         }
 
