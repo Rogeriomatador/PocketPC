@@ -522,6 +522,8 @@ fun PocketPcApp(commandFlow: Flow<DesktopCommand>) {
                             target = runtimeTarget,
                             onClearTarget =
                                 ::clearRuntimeTarget,
+                            onSelectTarget =
+                                ::selectRuntimeTarget,
                             manifestUri = runtimeManifestUri,
                             rootfsUri = runtimeRootfsUri,
                             toolPackageUri = runtimeToolPackageUri,

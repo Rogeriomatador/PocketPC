@@ -150,6 +150,7 @@ fun RuntimeApp(
     onChooseWindowsLayer: () -> Unit,
     onClearWindowsLayer: () -> Unit,
     onClearSelection: () -> Unit,
+    onSelectTarget: (PcApplicationTarget) -> Unit = {},
 ) {
     val scope = rememberCoroutineScope()
     val appContext =
@@ -653,6 +654,10 @@ fun RuntimeApp(
                     "Somente testes físicos podem comprovar que cada etapa funciona.",
                 style = MaterialTheme.typography.bodySmall,
             )
+        }
+
+        item(key = "starter-content") {
+            PcStarterContentCards(onSelectTarget = onSelectTarget)
         }
 
         item(

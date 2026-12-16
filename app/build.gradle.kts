@@ -124,6 +124,39 @@ if (
     }
 }
 
+// Optional Windows starter content (e.g. Pocket Mines) compiled by CI into a
+// directory outside the source tree. Its layout is <dir>/pc-games/<file>.
+val pocketPcBundledGamesDir =
+    providers.gradleProperty(
+        "pocketpc.bundledGamesDir"
+    )
+        .orNull
+        ?.trim()
+        ?.takeIf { it.isNotEmpty() }
+        ?.let {
+            rootProject.file(it)
+                .canonicalFile
+        }
+
+if (pocketPcBundledGamesDir != null) {
+    for (
+        fileName in
+        listOf(
+            "pocket-mines-win64.exe",
+            "pocket-mines-win64.exe.sha256",
+        )
+    ) {
+        require(
+            pocketPcBundledGamesDir
+                .resolve("pc-games/" + fileName)
+                .isFile
+        ) {
+            "Bundled PC game file missing: " +
+                fileName
+        }
+    }
+}
+
 android {
     namespace = "dev.pocketpc.core"
     compileSdk = 37
@@ -235,6 +268,12 @@ android {
     sourceSets.getByName("main").assets.directories.add(
         rootProject.file("third_party").absolutePath
     )
+
+    if (pocketPcBundledGamesDir != null) {
+        sourceSets.getByName("main").assets.directories.add(
+            pocketPcBundledGamesDir.absolutePath
+        )
+    }
 
     if (
         pocketPcProotValidationCandidateDir !=

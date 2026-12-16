@@ -23,6 +23,7 @@ V52_CAPABILITY_PATH = "share/pocketpc/runtime-graphics-capabilities.json"
 MAX_EMBEDDED_JSON_BYTES = 16 * 1024 * 1024
 MAX_GUEST_FILE_COUNT = 100_000
 MAX_GUEST_PATH_CHARS = 4096
+MAX_RELEASE_NOTES_CHARS = 2000
 
 
 def sha256_bytes(payload: bytes) -> str:
@@ -76,6 +77,33 @@ def channel(value: str) -> str:
     return value
 
 
+def validate_release_notes(value: str) -> str:
+    """Return user-facing release notes or raise ValueError.
+
+    Notes are shown verbatim inside the PocketPC Update Center, so they must be
+    short plain text: no control characters except newlines and tabs.
+    """
+    text = value.replace("\r\n", "\n").strip()
+    if len(text) > MAX_RELEASE_NOTES_CHARS:
+        raise ValueError(
+            f"release notes exceed {MAX_RELEASE_NOTES_CHARS} characters"
+        )
+    for character in text:
+        if character in ("\n", "\t"):
+            continue
+        if ord(character) < 0x20 or 0x7F <= ord(character) < 0xA0:
+            raise ValueError("release notes contain control characters")
+    return text
+
+
+def read_release_notes(path: pathlib.Path) -> str:
+    if not path.is_file():
+        raise ValueError(f"release notes file not found: {path}")
+    if path.stat().st_size > MAX_RELEASE_NOTES_CHARS * 4:
+        raise ValueError("release notes file is too large")
+    return validate_release_notes(path.read_text(encoding="utf-8"))
+
+
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=(
@@ -91,6 +119,11 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--experimental-runtime-zip", type=pathlib.Path)
     parser.add_argument("--experimental-runtime-url", type=https_url)
     parser.add_argument("--notes", default="")
+    parser.add_argument(
+        "--notes-file",
+        type=pathlib.Path,
+        help="UTF-8 plain-text release notes shown in the Update Center",
+    )
     parser.add_argument("--output", type=pathlib.Path, default=DEFAULT_OUTPUT)
     parser.add_argument("--publish", action="store_true")
     parser.add_argument("--version-code", type=positive_version_code)
@@ -318,6 +351,25 @@ def main() -> int:
         )
         return 1
 
+    if args.notes and args.notes_file is not None:
+        print(
+            "UPDATE_FEED_PREPARE_FAILED\n- use --notes or --notes-file, not both",
+            file=sys.stderr,
+        )
+        return 1
+    try:
+        notes = (
+            read_release_notes(args.notes_file)
+            if args.notes_file is not None
+            else validate_release_notes(args.notes)
+        )
+    except (OSError, UnicodeDecodeError, ValueError) as error:
+        print(
+            f"UPDATE_FEED_PREPARE_FAILED\n- invalid release notes: {error}",
+            file=sys.stderr,
+        )
+        return 1
+
     selected_name = args.version_name or locked_name
     selected_code = args.version_code or locked_code
     if (args.version_name is None) != (args.version_code is None):
@@ -353,7 +405,7 @@ def main() -> int:
         "minApi": 26,
         "apkUrl": args.apk_url if args.publish else "",
         "apkSha256": digest if args.publish else "",
-        "notes": args.notes,
+        "notes": notes,
     }
     if args.publish and runtime is not None:
         runtime["url"] = args.experimental_runtime_url

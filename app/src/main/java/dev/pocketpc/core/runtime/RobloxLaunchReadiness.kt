@@ -58,6 +58,17 @@ data class RobloxLaunchReadiness(
     val selectedInstallation: RobloxPlayerInstallation?,
     val blockers: List<String>,
     val detail: String,
+    /**
+     * A block imposed by Roblox itself (anti-cheat refuses Wine). It is kept
+     * apart from [blockers] because no PocketPC runtime gate can clear it;
+     * research attempts stay possible, but the UI must not promise Roblox.
+     */
+    val publisherBlocker: String? =
+        if (RobloxPlatformPolicy.WINDOWS_PLAYER_BLOCKED_UNDER_WINE) {
+            RobloxPlatformPolicy.BLOCKER_PUBLISHER_ANTI_CHEAT
+        } else {
+            null
+        },
 )
 
 object RobloxLaunchReadinessProbe {
