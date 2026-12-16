@@ -191,6 +191,36 @@ jobs:
           (cd "$RUNNER_TEMP/pocketpc-bundled-games/pc-games" &&
             sha256sum --check pocket-mines-win64.exe.sha256)
 
+      - name: Setup Python for PRoot build
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - name: Build audited PRoot ARM64 substrate
+        working-directory: source
+        run: |
+          python3 scripts/test-proot-apk-staging-policy.py
+          python3 scripts/test-proot-home-test-approval.py
+          python3 scripts/build-proot-ndk.py \
+            --ndk "$ANDROID_HOME/ndk/${{ steps.android_lock.outputs.ndk }}" \
+            --work "$RUNNER_TEMP/pocketpc-proot-ndk" \
+            --source-cache "$RUNNER_TEMP/pocketpc-proot-sources"
+          python3 scripts/stage-proot-apk-candidate.py \
+            --artifact-dir "$RUNNER_TEMP/pocketpc-proot-ndk/quarantine/arm64-v8a" \
+            --audit "$RUNNER_TEMP/pocketpc-proot-ndk/proot-elf-audit.json" \
+            --out "$RUNNER_TEMP/pocketpc-proot-apk-candidate"
+          python3 scripts/audit-proot-source-licenses.py \
+            --source-root "$RUNNER_TEMP/pocketpc-proot-ndk/sources" \
+            --out "$RUNNER_TEMP/pocketpc-proot-license-audit.json"
+          python3 scripts/make-proot-device-validation-bundle.py \
+            --staged-dir "$RUNNER_TEMP/pocketpc-proot-apk-candidate" \
+            --license-audit "$RUNNER_TEMP/pocketpc-proot-license-audit.json" \
+            --source-cache "$RUNNER_TEMP/pocketpc-proot-sources" \
+            --out "$RUNNER_TEMP/pocketpc-proot-bundle"
+          python3 scripts/make-proot-home-test-approval.py \
+            --bundle "$RUNNER_TEMP/pocketpc-proot-bundle" \
+            --owner-approval "Home Test OTA approved by repository owner on 2026-12-16"
+
       - name: Build and unit-test signed home build
         working-directory: source
         env:
@@ -203,10 +233,14 @@ jobs:
         run: |
           gradle --no-daemon \
             -Ppocketpc.bundledGamesDir="$RUNNER_TEMP/pocketpc-bundled-games" \
+            -Ppocketpc.prootValidationCandidateDir="$RUNNER_TEMP/pocketpc-proot-bundle" \
             :app:testDebugUnitTest \
             :app:assembleRelease
           unzip -l app/build/outputs/apk/release/app-release.apk |
             grep -E 'assets/pc-games/pocket-mines-win64\.exe$'
+          python3 scripts/verify-proot-home-test-apk.py \
+            --apk app/build/outputs/apk/release/app-release.apk \
+            --bundle "$RUNNER_TEMP/pocketpc-proot-bundle"
 
       - name: Verify APK identity and signature
         id: apk

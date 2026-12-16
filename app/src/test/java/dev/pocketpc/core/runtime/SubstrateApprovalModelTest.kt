@@ -28,6 +28,39 @@ class SubstrateApprovalModelTest {
     }
 
     @Test
+    fun homeTestApprovalAcceptsPendingDeviceAuditOnly() {
+        val artifacts =
+            listOf(
+                artifact("proot", "libproot.so", executable = true),
+                artifact("loader64", "libproot_loader.so", executable = true),
+                artifact("libandroid-shmem", "libandroid-shmem.so"),
+                artifact("libtalloc", "libtalloc.so"),
+            )
+        val homeTest =
+            approvedTemplate(artifacts).copy(
+                status = SubstrateApprovalValidator.HOME_TEST_STATUS,
+                deviceAudit = false,
+            )
+
+        assertTrue(SubstrateApprovalValidator.errors(homeTest).isEmpty())
+        assertFalse(
+            SubstrateApprovalValidator
+                .errors(homeTest.copy(deviceAudit = true))
+                .isEmpty()
+        )
+        assertFalse(
+            SubstrateApprovalValidator
+                .errors(homeTest.copy(licenseAudit = false))
+                .isEmpty()
+        )
+        assertFalse(
+            SubstrateApprovalValidator
+                .errors(approvedTemplate(artifacts).copy(deviceAudit = false))
+                .isEmpty()
+        )
+    }
+
+    @Test
     fun rejectsVersionedTallocFilenameAsAndroidPackagingAlias() {
         val approval = approvedTemplate(
             listOf(
