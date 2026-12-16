@@ -263,3 +263,13 @@ A source implementation of the updater is not proof that:
 - HyperOS completed it without user action.
 
 Those states require real release/build/device evidence.
+
+
+## Release notes shown in the Update Center
+
+The Home Test publisher reads `updates/RELEASE_NOTES.txt` and uses it both as the
+GitHub Release body and as the `notes` field of `latest.json`, which the Update Center
+and the update prompt display verbatim. `scripts/prepare-update-feed.py --notes-file`
+rejects notes longer than 2000 characters or containing control characters, and
+`scripts/test-release-notes-and-bundled-game-policy.py` keeps the experimental caveat
+in place. Edit that file before each publication so phones show what actually changed.

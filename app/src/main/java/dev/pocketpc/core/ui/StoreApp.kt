@@ -258,6 +258,18 @@ private fun StoreShortcut(
     }
 }
 
+/** Opens one app's Google Play listing (market://, then the web listing). */
+internal fun openGooglePlayListing(
+    context: Context,
+    marketUri: String,
+    webUri: String,
+): Result<Unit> =
+    openStoreTarget(
+        context = context,
+        marketUri = marketUri,
+        webUri = webUri,
+    )
+
 private fun openStoreTarget(
     context: Context,
     marketUri: String,

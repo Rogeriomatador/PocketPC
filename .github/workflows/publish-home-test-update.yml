@@ -179,6 +179,18 @@ jobs:
           python3 scripts/test-kotlin-source-regressions.py
           python3 scripts/test-termux-aapt2-policy.py
 
+      - name: Build bundled Win64 starter game (Pocket Mines)
+        working-directory: source
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-mingw-w64-x86-64
+          python3 scripts/test-release-notes-and-bundled-game-policy.py
+          python3 scripts/test-build-pocket-mines.py
+          python3 scripts/build-pocket-mines.py \
+            --output-dir "$RUNNER_TEMP/pocketpc-bundled-games/pc-games"
+          (cd "$RUNNER_TEMP/pocketpc-bundled-games/pc-games" &&
+            sha256sum --check pocket-mines-win64.exe.sha256)
+
       - name: Build and unit-test signed home build
         working-directory: source
         env:
@@ -190,8 +202,11 @@ jobs:
           POCKETPC_SIGNING_KEY_PASSWORD: ${{ secrets.POCKETPC_SIGNING_KEY_PASSWORD }}
         run: |
           gradle --no-daemon \
+            -Ppocketpc.bundledGamesDir="$RUNNER_TEMP/pocketpc-bundled-games" \
             :app:testDebugUnitTest \
             :app:assembleRelease
+          unzip -l app/build/outputs/apk/release/app-release.apk |
+            grep -E 'assets/pc-games/pocket-mines-win64\.exe$'
 
       - name: Verify APK identity and signature
         id: apk
@@ -228,7 +243,7 @@ jobs:
           gh release create "$TAG" "$APK" \
             --repo "$OTA_REPOSITORY" \
             --title "PocketPC $VERSION (Home Test)" \
-            --notes "Signed PocketPC home-test OTA built from private source revision $SOURCE_SHA. DEVELOPMENT / NOT PHYSICAL-PASS." \
+            --notes-file updates/RELEASE_NOTES.txt \
             --prerelease
 
       - name: Render public development feed
@@ -247,7 +262,7 @@ jobs:
             --version-code "$VERSION_CODE" \
             --version-name "$VERSION_NAME" \
             --channel development \
-            --notes "Alpha 22 home-test build from private source revision $SOURCE_SHA" \
+            --notes-file updates/RELEASE_NOTES.txt \
             --output "$RUNNER_TEMP/latest.json" \
             --publish
           cat "$RUNNER_TEMP/latest.json"

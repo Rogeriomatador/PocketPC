@@ -10,6 +10,22 @@ O GitHub Actions compila o EXE com MinGW-w64, verifica o subsistema de interface
 
 ## Como obter o jogo
 
+### Dentro do app (a partir das atualizações publicadas depois de dezembro de 2026)
+
+O CI compila o Pocket Mines com MinGW-w64, confere o SHA-256 e coloca o EXE dentro do
+APK (`assets/pc-games/`). No celular:
+
+1. Abra **Runtimes**.
+2. No cartão "Jogo Windows incluído: Pocket Mines", toque em **Instalar em P:\Games**.
+   O app confere o SHA-256 antes de copiar e reaproveita uma cópia idêntica que já
+   esteja em P:\Games.
+3. Toque em **Abrir**: o Pocket Mines vira o programa selecionado no runtime, já com o
+   perfil GDI.
+
+O EXE compilado nunca é guardado no repositório; ele só existe no APK gerado pelo CI.
+
+### Pelo GitHub Actions (alternativa)
+
 1. Abra GitHub Actions no repositório PocketPC.
 2. Selecione "PocketPC First PC Game - Win64 GDI".
 3. Abra uma execução com resultado success na branch improve/alpha22-desktop-continuity.
