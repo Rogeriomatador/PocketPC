@@ -37,6 +37,15 @@ class PocketPcRuntimeBundleTest {
     }
 
     @Test
+    fun remainingBytesCountsOnlyWhatIsMissing() {
+        val parsed = requireNotNull(parseRuntimeBundleFeed(feed(), "dev.pocketpc.core"))
+        assertEquals(1050L, parsed.remainingBytes(rootfsInstalled = false, installedToolIds = emptySet()))
+        assertEquals(40L, parsed.remainingBytes(rootfsInstalled = true, installedToolIds = emptySet()))
+        assertEquals(20L, parsed.remainingBytes(rootfsInstalled = true, installedToolIds = setOf("box64")))
+        assertEquals(0L, parsed.remainingBytes(rootfsInstalled = true, installedToolIds = setOf("box64", "wine")))
+    }
+
+    @Test
     fun unpublishedFeedOffersNothing() {
         assertNull(parseRuntimeBundleFeed(feed(published = false), "dev.pocketpc.core"))
     }

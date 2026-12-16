@@ -7,10 +7,18 @@ import dev.pocketpc.core.runtime.GuestToolInstallManager
 import dev.pocketpc.core.runtime.GuestToolPackageManager
 import dev.pocketpc.core.runtime.InstalledGuestTool
 import dev.pocketpc.core.runtime.InstalledRuntime
+import dev.pocketpc.core.runtime.RootfsExecutionReadinessProbe
 import dev.pocketpc.core.runtime.RootfsLinkManager
 import dev.pocketpc.core.runtime.RuntimeInstallManager
 import dev.pocketpc.core.runtime.RuntimePackageManager
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
@@ -68,6 +76,22 @@ data class RuntimeBundleFeed(
                 rootfs.archive.bytes +
                 tools.sumOf { it.file.bytes }
 }
+
+/** Process-wide progress of the one-tap runtime install, so it survives the UI. */
+data class RuntimeBundleProgress(
+    val running: Boolean = false,
+    val message: String = "",
+    val failed: Boolean = false,
+    val finishedAtMillis: Long = 0L,
+)
+
+/** Bytes the one-tap install still has to download for what is missing. */
+internal fun RuntimeBundleFeed.remainingBytes(
+    rootfsInstalled: Boolean,
+    installedToolIds: Set<String>,
+): Long =
+    (if (rootfsInstalled) 0L else rootfs.manifest.bytes + rootfs.archive.bytes) +
+        tools.filter { it.id !in installedToolIds }.sumOf { it.file.bytes }
 
 data class RuntimeBundleOutcome(
     val runtime: InstalledRuntime,
@@ -195,6 +219,68 @@ class PocketPcRuntimeBundleInstaller(
     private val downloadRoot =
         File(appContext.noBackupFilesDir, "runtime-bundle-downloads")
 
+    val progress: StateFlow<RuntimeBundleProgress> get() = sharedProgress.asStateFlow()
+
+    /**
+     * Starts the install in a process-wide scope, so leaving the Runtimes card
+     * (scrolling, minimizing or closing the window) no longer cancels it.
+     * Returns false when an install is already running.
+     */
+    fun start(): Boolean =
+        synchronized(lock) {
+            if (activeJob?.isActive == true) return false
+            sharedProgress.value =
+                RuntimeBundleProgress(running = true, message = "Começando a instalação do runtime…")
+            activeJob =
+                sharedScope.launch {
+                    val result =
+                        installAll { text ->
+                            sharedProgress.value =
+                                RuntimeBundleProgress(running = true, message = text)
+                        }
+                    val now = System.currentTimeMillis()
+                    sharedProgress.value =
+                        result.fold(
+                            onSuccess = {
+                                RuntimeBundleProgress(
+                                    message =
+                                        "Runtime instalado: Linux ${it.runtime.manifest.version}, " +
+                                            it.tools.joinToString { tool ->
+                                                tool.manifest.id + " " + tool.manifest.version
+                                            } + ".",
+                                    finishedAtMillis = now,
+                                )
+                            },
+                            onFailure = {
+                                RuntimeBundleProgress(
+                                    message =
+                                        "A instalação parou: " +
+                                            (it.message ?: it.javaClass.simpleName),
+                                    failed = true,
+                                    finishedAtMillis = now,
+                                )
+                            },
+                        )
+                }
+            true
+        }
+
+    /** True once per finished install, so the UI reloads and clears busy only once. */
+    fun acknowledgeFinish(finishedAtMillis: Long): Boolean =
+        synchronized(lock) {
+            if (finishedAtMillis <= 0L || finishedAtMillis == acknowledgedFinish) return false
+            acknowledgedFinish = finishedAtMillis
+            true
+        }
+
+    companion object {
+        private val lock = Any()
+        private var acknowledgedFinish = 0L
+        private val sharedScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        private val sharedProgress = MutableStateFlow(RuntimeBundleProgress())
+        private var activeJob: Job? = null
+    }
+
     suspend fun fetchFeed(): Result<RuntimeBundleFeed?> =
         withContext(Dispatchers.IO) {
             runCatching {
@@ -220,7 +306,7 @@ class PocketPcRuntimeBundleInstaller(
                     }
                 var downloaded = 0L
 
-                val runtime =
+                val (runtime, linkError) =
                     installRootfs(feed.rootfs, progress) { downloaded += it }
 
                 val tools = mutableListOf<InstalledGuestTool>()
@@ -260,6 +346,9 @@ class PocketPcRuntimeBundleInstaller(
                         zip.delete()
                     }
                 }
+                require(linkError == null) {
+                    "Box64 e Wine instalados, mas o Linux não ficou pronto: $linkError"
+                }
                 progress("Runtime instalado. Conferindo o PRoot e o Linux…")
                 RuntimeBundleOutcome(runtime, tools, downloaded)
             }.also {
@@ -271,7 +360,7 @@ class PocketPcRuntimeBundleInstaller(
         rootfs: RuntimeBundleRootfs,
         progress: suspend (String) -> Unit,
         onDownloaded: (Long) -> Unit,
-    ): InstalledRuntime {
+    ): Pair<InstalledRuntime, String?> {
         val existing =
             runtimeInstaller.discover().firstOrNull {
                 it.manifest.id == rootfs.id &&
@@ -316,13 +405,17 @@ class PocketPcRuntimeBundleInstaller(
         val verified = links.verify(installed)
         val prepared =
             if (verified.prepared) verified else links.prepare(installed)
-        require(prepared.prepared) {
-            "RUNTIME_BUNDLE_ROOTFS_LINKS_FAILED: " + prepared.message
+        val refreshed =
+            runtimeInstaller.discover().firstOrNull {
+                it.manifest.id == installed.manifest.id &&
+                    it.manifest.version == installed.manifest.version
+            } ?: installed
+        if (!prepared.prepared) {
+            return refreshed to ("links: " + prepared.message)
         }
-        return runtimeInstaller.discover().firstOrNull {
-            it.manifest.id == installed.manifest.id &&
-                it.manifest.version == installed.manifest.version
-        } ?: installed
+        val readiness = RootfsExecutionReadinessProbe.assess(refreshed)
+        return refreshed to
+            readiness.errors.takeIf { !readiness.ready }?.joinToString("; ")
     }
 
     private suspend fun download(
