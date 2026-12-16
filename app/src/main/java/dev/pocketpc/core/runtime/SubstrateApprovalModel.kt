@@ -46,6 +46,8 @@ data class SubstrateApprovalVerification(
 )
 
 object SubstrateApprovalValidator {
+    const val HOME_TEST_STATUS = "APPROVED_HOME_TEST"
+
     private val requiredRoles = setOf(
         "proot",
         "loader64",
@@ -86,7 +88,10 @@ object SubstrateApprovalValidator {
             return errors
         }
 
-        if (approval.status != "APPROVED") errors += "approval=true exige status APPROVED."
+        val homeTest = approval.status == HOME_TEST_STATUS
+        if (approval.status != "APPROVED" && !homeTest) {
+            errors += "approval=true exige status APPROVED ou $HOME_TEST_STATUS."
+        }
         if (!shaRegex.matches(approval.sourceLockSha256)) errors += "sourceLockSha256 inválido."
         if (!shaRegex.matches(approval.artifactContractSha256)) {
             errors += "artifactContractSha256 inválido."
@@ -98,7 +103,15 @@ object SubstrateApprovalValidator {
         if (!approval.sourceAudit) errors += "sourceAudit obrigatório."
         if (!approval.elfAudit) errors += "elfAudit obrigatório."
         if (!approval.licenseAudit) errors += "licenseAudit obrigatório."
-        if (!approval.deviceAudit) errors += "deviceAudit obrigatório."
+        // Home Test: the owner approved shipping the CI-audited PRoot before the
+        // physical device audit; that audit stays pending and must not be claimed.
+        if (homeTest) {
+            if (approval.deviceAudit) {
+                errors += "$HOME_TEST_STATUS não pode declarar deviceAudit concluído."
+            }
+        } else if (!approval.deviceAudit) {
+            errors += "deviceAudit obrigatório."
+        }
 
         val roles = approval.artifacts.map { it.role }
         if (roles.toSet() != requiredRoles || roles.size != requiredRoles.size) {

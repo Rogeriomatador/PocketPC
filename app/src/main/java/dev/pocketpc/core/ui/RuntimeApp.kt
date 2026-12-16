@@ -43,6 +43,7 @@ import dev.pocketpc.core.runtime.ProotExecutionController
 import dev.pocketpc.core.runtime.ProotInvocationPlan
 import dev.pocketpc.core.runtime.ProotInvocationPlanner
 import dev.pocketpc.core.runtime.RootfsLinkManager
+import dev.pocketpc.core.update.PocketPcRuntimeBundleInstaller
 import dev.pocketpc.core.runtime.RootfsExecutionReadinessProbe
 import dev.pocketpc.core.runtime.RuntimeBindPlanner
 import dev.pocketpc.core.runtime.RuntimeInstallManager
@@ -156,6 +157,17 @@ fun RuntimeApp(
     val appContext =
         LocalContext.current.applicationContext
     val profileStore = remember(appContext) { PcApplicationLaunchProfileStore(appContext) }
+    val runtimeBundleInstaller =
+        remember(appContext) {
+            PocketPcRuntimeBundleInstaller(
+                context = appContext,
+                runtimes = manager,
+                runtimeInstaller = installer,
+                links = linkManager,
+                toolPackages = guestToolPackages,
+                toolInstaller = guestToolInstaller,
+            )
+        }
     val savedProfile = remember(target?.uri, profileStore) { target?.let(profileStore::load) }
     var targetGraphics by remember(target?.uri) {
         mutableStateOf(
@@ -653,6 +665,19 @@ fun RuntimeApp(
                     "O primeiro marco é um aplicativo Win64 simples; depois Direct3D e Roblox Studio. " +
                     "Somente testes físicos podem comprovar que cada etapa funciona.",
                 style = MaterialTheme.typography.bodySmall,
+            )
+        }
+
+        item(key = "runtime-setup") {
+            PcRuntimeSetupCard(
+                bundleInstaller = runtimeBundleInstaller,
+                substrate = substrate,
+                runtimeInstalled = installed.isNotEmpty(),
+                box64Installed = installedTools.any { it.manifest.id == "box64" },
+                wineInstalled = installedTools.any { it.manifest.id == "wine" },
+                busy = busy,
+                onBusyChange = { busy = it },
+                onFinished = { reload() },
             )
         }
 
