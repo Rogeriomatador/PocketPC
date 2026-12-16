@@ -1,9 +1,15 @@
 name: PocketPC Home Test Runtime Packages
 
-# Manual only: publishes the Ubuntu rootfs, Box64 and Wine packages that the
-# app downloads from Runtimes > "Baixar e instalar". This reaches every
-# installed app, so it runs only when the repository owner dispatches it.
+# Owner-triggered only: publishes the Ubuntu rootfs, Box64 and Wine packages
+# that the app downloads from Runtimes > "Baixar e instalar". This reaches every
+# installed app, so it runs only on a manual dispatch with PUBLICAR, or when the
+# trigger file on the Home Test branch is committed with the word PUBLICAR.
 on:
+  push:
+    branches:
+      - improve/alpha22-desktop-continuity
+    paths:
+      - .github/home-test-runtime.trigger
   workflow_dispatch:
     inputs:
       confirm_owner_yes:
@@ -26,11 +32,24 @@ jobs:
       SOURCE_BRANCH: improve/alpha22-desktop-continuity
       OTA_REPOSITORY: Rogeriomatador/PocketPC-Updates
     steps:
+      - name: Checkout trigger file
+        uses: actions/checkout@v4
+        with:
+          path: trigger
+          sparse-checkout: .github/home-test-runtime.trigger
+          sparse-checkout-cone-mode: false
+
       - name: Require owner confirmation
         env:
-          CONFIRM: ${{ inputs.confirm_owner_yes }}
+          EVENT: ${{ github.event_name }}
+          INPUT_CONFIRM: ${{ inputs.confirm_owner_yes }}
           OTA_TOKEN: ${{ secrets.POCKETPC_OTA_PUBLISH_TOKEN }}
         run: |
+          if [ "$EVENT" = "push" ]; then
+            CONFIRM="$(head -n 1 trigger/.github/home-test-runtime.trigger 2>/dev/null | tr -d '\r[:space:]')"
+          else
+            CONFIRM="$INPUT_CONFIRM"
+          fi
           if [ "$CONFIRM" != "PUBLICAR" ]; then
             echo "RUNTIME_PUBLISH_NOT_CONFIRMED" >&2
             exit 1

@@ -85,8 +85,12 @@ def main() -> None:
     # Publishing stays manual, owner-triggered and never runs on push or PR.
     head = WORKFLOW.split("jobs:", 1)[0]
     assert "workflow_dispatch:" in head
-    for trigger in ("push:", "pull_request", "schedule:", "workflow_run:"):
+    for trigger in ("pull_request", "schedule:", "workflow_run:"):
         assert trigger not in head, trigger
+    if "push:" in head:
+        paths = head.split("paths:", 1)[1].split("workflow_dispatch:", 1)[0]
+        listed = [line.strip()[2:] for line in paths.splitlines() if line.strip().startswith("- ")]
+        assert listed == [".github/home-test-runtime.trigger"], listed
     assert "confirm_owner_yes" in WORKFLOW
     assert "prepare-runtime-feed.py" in WORKFLOW
     assert "--prerelease" in WORKFLOW
