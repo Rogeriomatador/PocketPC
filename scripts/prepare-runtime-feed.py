@@ -24,7 +24,8 @@ TOOL_PINS = {"box64": "0.4.4", "wine": "11.0"}
 TOOL_ORDER = ["box64", "wine"]
 SAFE_NAME = re.compile(r"^[A-Za-z0-9._+-]{1,128}$")
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
-MAX_MANIFEST_BYTES = 256 * 1024
+MAX_MANIFEST_BYTES = 128 * 1024  # RuntimePackageManager limit
+MAX_TOOL_MANIFEST_BYTES = 16 * 1024 * 1024  # GuestToolPackageManager limit
 MAX_ARCHIVE_BYTES = 2 * 1024 * 1024 * 1024
 ROOTFS_ARCHES = {"arm64", "aarch64", "arm64-v8a"}
 
@@ -67,7 +68,7 @@ def file_entry(path: pathlib.Path, tag: str, asset: str, limit: int) -> dict:
 
 def check_tool(directory: pathlib.Path, tool_id: str) -> tuple[pathlib.Path, dict]:
     package = find_one(directory, "guest-package.zip")
-    outer = load_json(find_one(directory, "guest-tool-manifest.json"), MAX_MANIFEST_BYTES)
+    outer = load_json(find_one(directory, "guest-tool-manifest.json"), MAX_TOOL_MANIFEST_BYTES)
     with zipfile.ZipFile(package) as archive:
         names = archive.namelist()
         require(
