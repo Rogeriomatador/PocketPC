@@ -1,0 +1,162 @@
+name: PocketPC Home Test Runtime Packages
+
+# Owner-triggered only: publishes the Ubuntu rootfs, Box64 and Wine packages
+# that the app downloads from Runtimes > "Baixar e instalar". This reaches every
+# installed app, so it runs only on a manual dispatch with PUBLICAR, or when the
+# trigger file on the Home Test branch is committed with the word PUBLICAR.
+on:
+  push:
+    branches:
+      - improve/alpha22-desktop-continuity
+    paths:
+      - .github/home-test-runtime.trigger
+  workflow_dispatch:
+    inputs:
+      confirm_owner_yes:
+        description: "Type PUBLICAR to publish the runtime packages to PocketPC-Updates"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: pocketpc-home-test-runtime
+  cancel-in-progress: false
+
+jobs:
+  publish-runtime:
+    runs-on: ubuntu-latest
+    env:
+      SOURCE_BRANCH: improve/alpha22-desktop-continuity
+      OTA_REPOSITORY: Rogeriomatador/PocketPC-Updates
+    steps:
+      - name: Checkout trigger file
+        uses: actions/checkout@v4
+        with:
+          path: trigger
+          sparse-checkout: .github/home-test-runtime.trigger
+          sparse-checkout-cone-mode: false
+
+      - name: Require owner confirmation
+        env:
+          EVENT: ${{ github.event_name }}
+          INPUT_CONFIRM: ${{ inputs.confirm_owner_yes }}
+          OTA_TOKEN: ${{ secrets.POCKETPC_OTA_PUBLISH_TOKEN }}
+        run: |
+          if [ "$EVENT" = "push" ]; then
+            CONFIRM="$(head -n 1 trigger/.github/home-test-runtime.trigger 2>/dev/null | tr -d '\r[:space:]')"
+          else
+            CONFIRM="$INPUT_CONFIRM"
+          fi
+          if [ "$CONFIRM" != "PUBLICAR" ]; then
+            echo "RUNTIME_PUBLISH_NOT_CONFIRMED" >&2
+            exit 1
+          fi
+          if [ -z "$OTA_TOKEN" ]; then
+            echo "RUNTIME_PUBLISH_TOKEN_MISSING" >&2
+            exit 1
+          fi
+
+      - name: Checkout source
+        uses: actions/checkout@v4
+        with:
+          path: source
+
+      - name: Resolve latest successful package builds
+        id: runs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          for pair in rootfs:rootfs-arm64-package.yml box64:box64-aarch64-build.yml wine:wine-x86_64-build.yml; do
+            key="${pair%%:*}"; wf="${pair#*:}"
+            id=$(gh api "repos/$REPO/actions/workflows/$wf/runs?branch=$SOURCE_BRANCH&status=success&per_page=1" --jq '.workflow_runs[0].id // empty')
+            if [ -z "$id" ]; then
+              echo "RUNTIME_PUBLISH_NO_SUCCESSFUL_RUN:$wf" >&2
+              exit 1
+            fi
+            echo "$key=$id" >> "$GITHUB_OUTPUT"
+            echo "$key run $id"
+          done
+
+      - name: Download rootfs package
+        uses: actions/download-artifact@v4
+        with:
+          name: PocketPC-Ubuntu-Base-ARM64-review
+          run-id: ${{ steps.runs.outputs.rootfs }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/in/rootfs
+
+      - name: Download Box64 package
+        uses: actions/download-artifact@v4
+        with:
+          name: PocketPC-Box64-AArch64-review
+          run-id: ${{ steps.runs.outputs.box64 }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/in/box64
+
+      - name: Download Wine package
+        uses: actions/download-artifact@v4
+        with:
+          name: PocketPC-Wine11-x86_64-pocketpc-driver-review
+          run-id: ${{ steps.runs.outputs.wine }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/in/wine
+
+      - name: Verify packages and stage feed
+        id: stage
+        working-directory: source
+        run: |
+          TAG="runtime-home-test-${{ github.run_number }}"
+          python3 scripts/test-runtime-feed-policy.py
+          python3 scripts/prepare-runtime-feed.py \
+            --rootfs-dir "$RUNNER_TEMP/in/rootfs" \
+            --box64-dir "$RUNNER_TEMP/in/box64" \
+            --wine-dir "$RUNNER_TEMP/in/wine" \
+            --tag "$TAG" \
+            --out-dir "$RUNNER_TEMP/runtime-feed" \
+            --source-run "rootfs=${{ steps.runs.outputs.rootfs }}" \
+            --source-run "box64=${{ steps.runs.outputs.box64 }}" \
+            --source-run "wine=${{ steps.runs.outputs.wine }}"
+          cat "$RUNNER_TEMP/runtime-feed/latest.json"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Publish runtime release
+        env:
+          GH_TOKEN: ${{ secrets.POCKETPC_OTA_PUBLISH_TOKEN }}
+          TAG: ${{ steps.stage.outputs.tag }}
+        run: |
+          if gh release view "$TAG" --repo "$OTA_REPOSITORY" >/dev/null 2>&1; then
+            echo "RUNTIME_PUBLISH_RELEASE_ALREADY_EXISTS" >&2
+            exit 1
+          fi
+          gh release create "$TAG" "$RUNNER_TEMP"/runtime-feed/assets/* \
+            --repo "$OTA_REPOSITORY" \
+            --title "PocketPC runtime $TAG (Home Test)" \
+            --notes "Ubuntu rootfs ARM64, Box64 e Wine 11 para o PocketPC. O app baixa e confere estes arquivos em Runtimes." \
+            --prerelease
+
+      - name: Checkout public OTA repository
+        uses: actions/checkout@v4
+        with:
+          repository: Rogeriomatador/PocketPC-Updates
+          token: ${{ secrets.POCKETPC_OTA_PUBLISH_TOKEN }}
+          fetch-depth: 0
+          path: ota-public
+
+      - name: Publish runtime/latest.json
+        env:
+          TAG: ${{ steps.stage.outputs.tag }}
+        run: |
+          mkdir -p ota-public/runtime
+          cp "$RUNNER_TEMP/runtime-feed/latest.json" ota-public/runtime/latest.json
+          cd ota-public
+          git config user.name "PocketPC OTA Bot"
+          git config user.email "pocketpc-ota@users.noreply.github.com"
+          git add runtime/latest.json
+          git commit -m "publish: PocketPC runtime $TAG"
+          git pull --rebase origin main
+          git push origin HEAD:main
+          echo "HOME_TEST_RUNTIME_PUBLISHED"
