@@ -34,7 +34,8 @@ def make_inputs(base: pathlib.Path, wine_version: str = "11.0", rootfs_sha: str 
     for tool, version in (("box64", "0.4.4"), ("wine", wine_version)):
         d = base / tool
         (d / "guest-package").mkdir(parents=True)
-        manifest = {"schemaVersion": 1, "id": tool, "version": version}
+        manifest = {"schemaVersion": 1, "id": tool, "version": version,
+                    "files": [{"path": f"lib/{i:06d}.so", "sha256": "0" * 64} for i in range(4000)]}
         (d / "guest-package" / "guest-tool-manifest.json").write_text(json.dumps(manifest))
         inner = dict(manifest, extra=1) if inner_differs and tool == "wine" else manifest
         with zipfile.ZipFile(d / "guest-package.zip", "w") as z:
@@ -62,6 +63,10 @@ def main() -> None:
     assert 'listOf("box64", "wine")' in KOTLIN
     assert 'version = "0.4.4"' in TRUST and 'version = "11.0"' in TRUST
     assert "Rogeriomatador/PocketPC-Updates/main/runtime/latest.json" in KOTLIN
+    tool_manager = (ROOT / "app/src/main/java/dev/pocketpc/core/runtime/GuestToolPackageManager.kt").read_text()
+    runtime_manager = (ROOT / "app/src/main/java/dev/pocketpc/core/runtime/RuntimePackageManager.kt").read_text()
+    assert "16L * 1024L * 1024L" in tool_manager and prf.MAX_TOOL_MANIFEST_BYTES == 16 * 1024 * 1024
+    assert "MAX_MANIFEST_BYTES = 128 * 1024" in runtime_manager and prf.MAX_MANIFEST_BYTES == 128 * 1024
 
     with tempfile.TemporaryDirectory() as tmp:
         base = pathlib.Path(tmp)
