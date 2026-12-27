@@ -673,6 +673,14 @@ fun RuntimeApp(
                 bundleInstaller = runtimeBundleInstaller,
                 substrate = substrate,
                 runtimeInstalled = installed.isNotEmpty(),
+                rootfsProblems =
+                    if (preparedRuntimes.isNotEmpty()) {
+                        emptyList()
+                    } else {
+                        installed.firstOrNull()?.let {
+                            RootfsExecutionReadinessProbe.assess(it).errors
+                        }.orEmpty()
+                    },
                 box64Installed = installedTools.any { it.manifest.id == "box64" },
                 wineInstalled = installedTools.any { it.manifest.id == "wine" },
                 busy = busy,

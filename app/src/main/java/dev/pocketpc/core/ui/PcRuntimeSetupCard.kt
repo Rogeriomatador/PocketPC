@@ -10,20 +10,17 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import dev.pocketpc.core.runtime.ExecutionSubstrateStatus
 import dev.pocketpc.core.update.PocketPcRuntimeBundleInstaller
 import dev.pocketpc.core.update.RuntimeBundleFeed
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
+import dev.pocketpc.core.update.remainingBytes
 
 /**
  * One-tap setup of the PC runtime: downloads the published Ubuntu rootfs, Box64
@@ -34,23 +31,34 @@ internal fun PcRuntimeSetupCard(
     bundleInstaller: PocketPcRuntimeBundleInstaller,
     substrate: ExecutionSubstrateStatus,
     runtimeInstalled: Boolean,
+    rootfsProblems: List<String>,
     box64Installed: Boolean,
     wineInstalled: Boolean,
     busy: Boolean,
     onBusyChange: (Boolean) -> Unit,
     onFinished: suspend () -> Unit,
 ) {
-    val scope = rememberCoroutineScope()
     var feed by remember { mutableStateOf<RuntimeBundleFeed?>(null) }
     var feedChecked by remember { mutableStateOf(false) }
-    var message by remember { mutableStateOf("") }
-    val allInstalled = runtimeInstalled && box64Installed && wineInstalled
+    var feedError by remember { mutableStateOf("") }
+    val progress by bundleInstaller.progress.collectAsState()
+    val rootfsReady = runtimeInstalled && rootfsProblems.isEmpty()
+    val allReady = rootfsReady && box64Installed && wineInstalled
 
     LaunchedEffect(bundleInstaller) {
         bundleInstaller.fetchFeed()
             .onSuccess { feed = it }
-            .onFailure { message = "Não consegui ler a lista de pacotes: ${it.message ?: it.javaClass.simpleName}" }
+            .onFailure { feedError = "Não consegui ler a lista de pacotes: ${it.message ?: it.javaClass.simpleName}" }
         feedChecked = true
+    }
+    LaunchedEffect(progress.running) {
+        if (progress.running) onBusyChange(true)
+    }
+    LaunchedEffect(progress.finishedAtMillis) {
+        if (bundleInstaller.acknowledgeFinish(progress.finishedAtMillis)) {
+            onBusyChange(false)
+            onFinished()
+        }
     }
 
     Surface(tonalElevation = 2.dp, shape = MaterialTheme.shapes.medium) {
@@ -70,7 +78,13 @@ internal fun PcRuntimeSetupCard(
             Text(
                 buildString {
                     append("Linux (Ubuntu): ")
-                    append(if (runtimeInstalled) "instalado" else "não instalado")
+                    append(
+                        when {
+                            rootfsReady -> "pronto"
+                            runtimeInstalled -> "instalado, falta preparar"
+                            else -> "não instalado"
+                        },
+                    )
                     append(" • Box64: ")
                     append(if (box64Installed) "instalado" else "não instalado")
                     append(" • Wine: ")
@@ -78,52 +92,53 @@ internal fun PcRuntimeSetupCard(
                 },
                 style = MaterialTheme.typography.bodySmall,
             )
+            if (runtimeInstalled && rootfsProblems.isNotEmpty()) {
+                Text(
+                    "O Linux não está pronto: " + rootfsProblems.joinToString("; "),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
             val currentFeed = feed
             when {
-                allInstalled -> Unit
+                allReady -> Unit
+                progress.running -> Unit
                 !feedChecked -> Text("Procurando pacotes publicados…", style = MaterialTheme.typography.bodySmall)
-                currentFeed == null && message.isEmpty() ->
+                currentFeed == null && feedError.isEmpty() ->
                     Text(
                         "Os pacotes do runtime ainda não foram publicados para esta versão.",
                         style = MaterialTheme.typography.bodySmall,
                     )
-                currentFeed != null ->
+                currentFeed != null -> {
+                    val toolIds =
+                        buildSet {
+                            if (box64Installed) add("box64")
+                            if (wineInstalled) add("wine")
+                        }
+                    val remaining = currentFeed.remainingBytes(runtimeInstalled, toolIds)
                     Button(
                         enabled = !busy,
-                        onClick = {
-                            onBusyChange(true)
-                            scope.launch {
-                                try {
-                                    bundleInstaller
-                                        .installAll { text ->
-                                            withContext(Dispatchers.Main) { message = text }
-                                        }
-                                        .onSuccess {
-                                            message =
-                                                "Runtime instalado: Linux ${it.runtime.manifest.version}, " +
-                                                    it.tools.joinToString { tool -> tool.manifest.id + " " + tool.manifest.version } +
-                                                    "."
-                                        }
-                                        .onFailure {
-                                            if (it is CancellationException) throw it
-                                            message = "A instalação parou: ${it.message ?: it.javaClass.simpleName}"
-                                        }
-                                    onFinished()
-                                } finally {
-                                    onBusyChange(false)
-                                }
-                            }
-                        },
+                        onClick = { bundleInstaller.start() },
                     ) {
-                        Text("Baixar e instalar (${formatRuntimeBytes(currentFeed.totalBytes)})")
+                        Text(
+                            if (remaining > 0L) {
+                                "Baixar e instalar (${formatRuntimeBytes(remaining)})"
+                            } else {
+                                "Preparar o Linux"
+                            },
+                        )
                     }
+                }
             }
-            if (message.isNotEmpty()) {
-                Text(message, style = MaterialTheme.typography.bodySmall)
+            if (feedError.isNotEmpty()) {
+                Text(feedError, style = MaterialTheme.typography.bodySmall)
             }
-            if (!allInstalled) {
+            if (progress.message.isNotEmpty()) {
+                Text(progress.message, style = MaterialTheme.typography.bodySmall)
+            }
+            if (!allReady) {
                 Text(
-                    "Use Wi-Fi: o download é grande. Tudo é conferido por SHA-256 antes de instalar.",
+                    "Use Wi-Fi: o download é grande. Tudo é conferido por SHA-256 antes de instalar. " +
+                        "A instalação continua mesmo se você rolar ou minimizar a janela.",
                     style = MaterialTheme.typography.bodySmall,
                 )
             }
