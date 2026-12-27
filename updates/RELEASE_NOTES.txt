@@ -1,0 +1,8 @@
+Novidades desta versão (desenvolvimento, Home Test):
+
+- Pocket Mines incluído: um Campo Minado para Windows 64 bits vem dentro do app. Em Runtimes, toque em "Instalar em P:\Games" e depois em "Abrir".
+- Roblox: o PocketPC agora explica que a Roblox bloqueia a versão de PC no Wine e em emuladores, e abre o Roblox para Android com um toque.
+- Notas da versão aparecem aqui na Central de Atualizações.
+- Runtime Windows mais estável: mouse e teclado enviados fora da tela principal, limite de memória para quadros e ritmo de quadros ajustado ao tamanho da janela.
+
+Ainda experimental: programas Windows dependem dos pacotes PRoot, Box64 e Wine e não têm validação física completa neste celular.

@@ -1,0 +1,138 @@
+name: PRoot Home Test OTA Dry Run
+
+# Builds the same PRoot substrate and owner-approved Home Test overlay that the
+# OTA publisher uses, packages an unsigned release APK and verifies it. It never
+# signs, uploads or publishes anything.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'app/build.gradle.kts'
+      - 'app/src/main/java/dev/pocketpc/core/runtime/Substrate*.kt'
+      - 'app/src/main/java/dev/pocketpc/core/runtime/ExecutionSubstrateProbe.kt'
+      - 'app/src/main/java/dev/pocketpc/core/update/PocketPcRuntimeBundle.kt'
+      - 'scripts/make-proot-home-test-approval.py'
+      - 'scripts/verify-proot-home-test-apk.py'
+      - 'scripts/test-proot-home-test-approval.py'
+      - 'scripts/prepare-runtime-feed.py'
+      - 'scripts/test-runtime-feed-policy.py'
+      - 'third_party/proot/**'
+      - '.github/workflows/publish-home-test-update.yml'
+      - '.github/workflows/publish-runtime-packages.yml'
+      - '.github/workflows/proot-home-test-ota-dryrun.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pocketpc-proot-home-test-ota-dryrun-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  dry-run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - name: Policy tests
+        run: |
+          python3 scripts/test-proot-apk-staging-policy.py
+          python3 scripts/test-proot-home-test-approval.py
+          python3 scripts/test-runtime-feed-policy.py
+
+
+      - name: Read pinned Android toolchain
+        id: android_lock
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          lock = json.loads(Path('toolchains/android-build-lock.json').read_text(encoding='utf-8'))
+          android = lock['android']
+          values = {
+              'jdk': str(lock['jdk']['major']),
+              'gradle': str(lock['gradle']['version']),
+              'platform': str(android['platformPackage']),
+              'build_tools': str(android['buildTools']),
+              'ndk': str(android['ndk']),
+              'cmake': str(android['cmake']),
+          }
+          with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as out:
+              for key, value in values.items():
+                  out.write(f'{key}={value}\n')
+          print('PROOT_HOME_TEST_ANDROID_LOCK_OK')
+          PY
+
+      - name: Setup pinned Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ steps.android_lock.outputs.jdk }}
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+
+      - name: Install pinned Android toolchain
+        run: |
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager \
+            "${{ steps.android_lock.outputs.platform }}" \
+            "build-tools;${{ steps.android_lock.outputs.build_tools }}" \
+            "ndk;${{ steps.android_lock.outputs.ndk }}" \
+            "cmake;${{ steps.android_lock.outputs.cmake }}"
+
+      - name: Setup pinned Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: ${{ steps.android_lock.outputs.gradle }}
+
+
+      - name: Build audited PRoot ARM64 substrate with Home Test approval
+        run: |
+          python3 scripts/build-proot-ndk.py \
+            --ndk "$ANDROID_HOME/ndk/${{ steps.android_lock.outputs.ndk }}" \
+            --work "$RUNNER_TEMP/pocketpc-proot-ndk" \
+            --source-cache "$RUNNER_TEMP/pocketpc-proot-sources"
+          python3 scripts/stage-proot-apk-candidate.py \
+            --artifact-dir "$RUNNER_TEMP/pocketpc-proot-ndk/quarantine/arm64-v8a" \
+            --audit "$RUNNER_TEMP/pocketpc-proot-ndk/proot-elf-audit.json" \
+            --out "$RUNNER_TEMP/pocketpc-proot-apk-candidate"
+          python3 scripts/audit-proot-source-licenses.py \
+            --source-root "$RUNNER_TEMP/pocketpc-proot-ndk/sources" \
+            --out "$RUNNER_TEMP/pocketpc-proot-license-audit.json"
+          python3 scripts/make-proot-device-validation-bundle.py \
+            --staged-dir "$RUNNER_TEMP/pocketpc-proot-apk-candidate" \
+            --license-audit "$RUNNER_TEMP/pocketpc-proot-license-audit.json" \
+            --source-cache "$RUNNER_TEMP/pocketpc-proot-sources" \
+            --out "$RUNNER_TEMP/pocketpc-proot-bundle"
+          python3 scripts/make-proot-home-test-approval.py \
+            --bundle "$RUNNER_TEMP/pocketpc-proot-bundle" \
+            --owner-approval "Dry run, not published"
+
+      - name: Build unsigned release APK with the overlay
+        run: |
+          gradle --no-daemon \
+            -Ppocketpc.prootValidationCandidateDir="$RUNNER_TEMP/pocketpc-proot-bundle" \
+            :app:assembleRelease
+
+      - name: Verify packaged PRoot approval and libraries
+        run: |
+          APK="$(find app/build/outputs/apk/release -maxdepth 1 -type f -name '*.apk' -print | head -n 1)"
+          test -n "$APK"
+          echo "APK=$APK"
+          python3 scripts/verify-proot-home-test-apk.py \
+            --apk "$APK" \
+            --bundle "$RUNNER_TEMP/pocketpc-proot-bundle"
